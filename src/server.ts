@@ -61,7 +61,10 @@ const TASK_TYPES = {
     description: "Auditing and reviewing existing systems",
   },
   AUTOMATE: {
-    triggers: ["pipeline", "bot", "script", "automate", "cron", "workflow", "ci"],
+    triggers: [
+      "pipeline", "bot", "script", "automate", "cron", "workflow", "ci",
+      "automation", "scheduled task", "scheduled job", "recurring task", "recurring job",
+    ],
     protocol: "Architecture → resilience → docs",
     description: "Building automation and pipelines",
   },
@@ -124,6 +127,12 @@ const ACTION_SIGNALS = new Set([
 
 const RELEASE_ARTIFACT = /\brelease\s+(?:plan|notes|roadmap|strategy|checklist|schedule)\b/;
 const PLAN_DELIVERABLE_SIGNALS = new Set(["plan", "strategy", "roadmap", "proposal"]);
+const AUTOMATION_DELIVERABLE_SIGNALS = new Set([
+  "automation", "scheduled task", "scheduled job", "recurring task", "recurring job",
+]);
+// Require the automation itself to be the requested deliverable, not an
+// incidental noun or modifier of a dashboard, API, plan or documentation.
+const AUTOMATION_BUILD_ACTION = /^(?:(?:please|can you|could you|would you|help me(?: to)?|let's)\s+)*(?:build|create|implement|add|make|set up|configure)\s+(?:(?:a|an|the|new|scheduled|recurring|hourly|daily|nightly|weekly|automated|automatic|reliable)\s+){0,5}(?:automation|scheduled task|scheduled job|recurring task|recurring job)(?=$|[.!?;,]|\s+(?:that|which|to|for|every|on|at|with|without|using|and|then)\b)/;
 
 type MatchedSignal = {
   signal: string;
@@ -228,7 +237,8 @@ function requestedPrimaryBuildVerb(text: string): string | null {
     return null;
   }
   // Preserve specialized automation routing for CI/workflow/pipeline builds.
-  return TASK_TYPES.AUTOMATE.triggers.some((signal) => hasTrigger(text, signal))
+  return TASK_TYPES.AUTOMATE.triggers.some((signal) =>
+    (!AUTOMATION_DELIVERABLE_SIGNALS.has(signal) || AUTOMATION_BUILD_ACTION.test(text)) && hasTrigger(text, signal))
     ? null : direct[1];
 }
 
@@ -312,6 +322,7 @@ function classifyTask(description: string): {
   const primaryBuildVerb = shippingVerb === null
     ? requestedPrimaryBuildVerb(normalized) : null;
   const nominalRelease = RELEASE_ARTIFACT.test(normalized);
+  const automationBuildRequested = AUTOMATION_BUILD_ACTION.test(normalized);
   const writingRequested = /^(?:(?:please|can you|could you|would you|help me(?: to)?)\s+)*(?:write|draft|prepare|edit|translate|create)\b/.test(normalized);
 
   for (const [type, info] of Object.entries(TASK_TYPES)) {
@@ -335,6 +346,8 @@ function classifyTask(description: string): {
     if (type === "DEBUG" && explicitlyNegatedDebug && !affirmativeDebug) continue;
     const matches = info.triggers
       .filter((trigger) =>
+        !(type === "AUTOMATE" && AUTOMATION_DELIVERABLE_SIGNALS.has(trigger) &&
+          !automationBuildRequested) &&
         !(type === "SHIP" &&
           ((trigger === "release" && nominalRelease && shippingVerb !== "release") ||
            (inspectionRequested && shippingVerb === null))) &&
@@ -346,6 +359,7 @@ function classifyTask(description: string): {
         strength: (type === "PLAN" && primaryPlanningIntent &&
           PLAN_DELIVERABLE_SIGNALS.has(trigger)) ||
           (type === "SHIP" && trigger === shippingVerb) ||
+          (type === "AUTOMATE" && automationBuildRequested && AUTOMATION_DELIVERABLE_SIGNALS.has(trigger)) ||
           (type === "BUILD" && (trigger === followupBuildVerb ||
             trigger === primaryBuildVerb))
           ? 3 : signalStrength(trigger),
