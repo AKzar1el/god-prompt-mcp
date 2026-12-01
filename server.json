@@ -3,7 +3,7 @@
   "name": "io.github.AKzar1el/god-prompt-mcp",
   "title": "GodPrompt MCP Server",
   "description": "GodPrompt MCP + Agent Skill for code review, requirements, test planning, and verification.",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "repository": {
     "url": "https://github.com/AKzar1el/god-prompt-mcp",
     "source": "github",
@@ -19,8 +19,8 @@
   "packages": [
     {
       "registryType": "mcpb",
-      "identifier": "https://github.com/AKzar1el/god-prompt-mcp/releases/download/v1.5.0/god-prompt-mcp-1.5.0.mcpb",
-      "fileSha256": "93f82d3ec8223aa88dae087427ebce1e33d2c548289969418f92758aac5943f7",
+      "identifier": "https://github.com/AKzar1el/god-prompt-mcp/releases/download/v1.5.1/god-prompt-mcp-1.5.1.mcpb",
+      "fileSha256": "2e7e55895f7240980ac6214587d08dd7a01f5666f43941084ef5d4f6c2738282",
       "transport": {
         "type": "stdio"
       }
@@ -28,7 +28,7 @@
     {
       "registryType": "npm",
       "identifier": "god-prompt-mcp",
-      "version": "1.5.0",
+      "version": "1.5.1",
       "transport": {
         "type": "stdio"
       }
