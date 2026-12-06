@@ -80,13 +80,20 @@ export function reviewMcpToolContracts(tools: ContractTool[]) {
         issues.push(flag(ix,"INPUT_PROPERTY_REVIEW_LIMIT","low",
           "Only the first 35 top-level properties were eligible for inspection; review remaining properties separately."));
       }
+      let malformedPropertyFound = false;
+      let unboundedArgumentFound = false;
       for (const [key,value] of entries.slice(0, 35)) {
         const p = object(value);
-        if (sensitiveArgumentName(key) &&
-            p && (p.type === "string" || (Array.isArray(p.type) && p.type.includes("string"))) && unsafeArgLimit(p)) {
+        if (!malformedPropertyFound && !p && typeof value !== "boolean") {
+          malformedPropertyFound = true;
+          issues.push(flag(ix,"INPUT_PROPERTY_SCHEMA_MALFORMED","medium",
+            "Supply an object or boolean schema for each declared input property."));
+        }
+        if (!unboundedArgumentFound && sensitiveArgumentName(key) &&
+            (value === true || (p && (p.type === "string" || (Array.isArray(p.type) && p.type.includes("string"))) && unsafeArgLimit(p)))) {
+          unboundedArgumentFound = true;
           issues.push(flag(ix,"UNBOUNDED_SENSITIVE_ARGUMENT","medium",
             "Constrain sensitive text arguments and validate access scope before execution."));
-          break;
         }
       }
     }
