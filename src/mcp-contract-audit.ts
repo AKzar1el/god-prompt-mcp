@@ -32,20 +32,23 @@ function unsafeArgLimit(prop: Record<string, unknown>): boolean {
   return !validLength && !Array.isArray(prop.enum) && !Object.hasOwn(prop, "const");
 }
 
-function sensitiveArgumentName(name: string): boolean {
+function normalizedName(name: string): string {
   // Match whole words across snake_case, kebab-case, camelCase and acronym boundaries.
-  const words = name.replace(/([a-z0-9])([A-Z])/g, "$1_$2").replace(/([A-Z])([A-Z][a-z])/g, "$1_$2");
-  return /(?:^|[_-])(?:command|script|code|url|shell|path)(?:$|[_-])/i.test(words);
+  return name.replace(/([a-z0-9])([A-Z])/g, "$1_$2").replace(/([A-Z])([A-Z][a-z])/g, "$1_$2").toLowerCase();
+}
+
+function sensitiveArgumentName(name: string): boolean {
+  return /(?:^|[_-])(?:command|script|code|url|shell|path)(?:$|[_-])/.test(normalizedName(name));
 }
 
 export function reviewMcpToolContracts(tools: ContractTool[]) {
   const issues: ContractIssue[] = [];
   for (let i = 0; i < tools.length; i++) {
     const item = tools[i]; const ix = i + 1;
-    const name = item.name.toLowerCase();
+    const name = normalizedName(item.name);
     const description = item.description ?? "";
-    const hasWrites = /(?:^|[_-])(delete|remove|write|edit|execute|run|send|deploy|publish|merge|push|update|create)(?:$|[_-])/.test(name);
     const destructive = /(?:^|[_-])(delete|remove|purge|drop)(?:$|[_-])/.test(name);
+    const hasWrites = destructive || /(?:^|[_-])(write|edit|execute|run|send|deploy|publish|merge|push|update|create)(?:$|[_-])/.test(name);
     if (description.trim().length < 25) issues.push(flag(ix,"UNDERSPECIFIED_TOOL_DESCRIPTION","medium",
       "Describe observable behavior, side effects and trust boundary in the tool contract."));
     if (!item.annotations) issues.push(flag(ix,"MISSING_BEHAVIOR_ANNOTATIONS","low",

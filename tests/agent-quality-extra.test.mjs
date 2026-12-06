@@ -27,6 +27,25 @@ test("P4.3 does not echo secrets from schema or claim behavioral validation",()=
   assert.equal(McpContractAuditSchema.safeParse({tools:[{name:"x",description:"works",unknown:true}]}).success,false);
 });
 
+test("P4.3 recognizes tool side-effect words across common naming styles",()=>{
+  const codes=name=>reviewMcpToolContracts([{
+    name,description:"Read only inspection of supplied values without modification.",
+    annotations:{readOnlyHint:true,destructiveHint:false},output_schema:{type:"object"}
+  }]).issues.map(x=>x.code);
+  for(const name of ["delete_file","deleteFile","DeleteFile","removeURL","URLDelete","drop-table","purgeCache"]){
+    assert.ok(codes(name).includes("READONLY_BEHAVIOR_CONTRADICTION"),name);
+    assert.ok(codes(name).includes("DESTRUCTIVE_BEHAVIOR_CONTRADICTION"),name);
+  }
+  for(const name of ["executeShellCommand","updateHTTPConfig","publishReport","send-message"]){
+    assert.ok(codes(name).includes("READONLY_BEHAVIOR_CONTRADICTION"),name);
+    assert.ok(codes(name).includes("DESCRIPTION_NAME_MISMATCH"),name);
+    assert.ok(!codes(name).includes("DESTRUCTIVE_BEHAVIOR_CONTRADICTION"),name);
+  }
+  for(const name of ["readFile","runwayStatus","dropdownOptions","editorialPreview"]){
+    assert.deepEqual(codes(name),[],name);
+  }
+});
+
 test("P4.3 recognizes sensitive argument words across common naming styles",()=>{
   const review=(key,property={type:"string"})=>reviewMcpToolContracts([{
     name:"inspect_input",description:"Read only inspection of supplied values.",
