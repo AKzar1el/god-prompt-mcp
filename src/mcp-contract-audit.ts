@@ -43,9 +43,14 @@ function sensitiveArgumentName(name: string): boolean {
 
 export function reviewMcpToolContracts(tools: ContractTool[]) {
   const issues: ContractIssue[] = [];
+  const seenNames = new Map<string, number>();
   let propertyCoverageLimited = false;
   for (let i = 0; i < tools.length; i++) {
     const item = tools[i]; const ix = i + 1;
+    const firstIndex = seenNames.get(item.name);
+    if (firstIndex !== undefined) issues.push(flag(ix,"DUPLICATE_TOOL_NAME","medium",
+      `The same tool name was supplied at position ${firstIndex}; confirm unique names within each server inventory.`));
+    else seenNames.set(item.name, ix);
     const name = normalizedName(item.name);
     const description = item.description ?? "";
     const destructive = /(?:^|[_-])(delete|remove|purge|drop)(?:$|[_-])/.test(name);

@@ -113,6 +113,20 @@ test("P4.3 retains late high-severity findings when the result reaches its cap",
   assert.ok(capped.issues.slice(41).every(x=>x.severity==="low"));
 });
 
+test("P4.3 reports repeated exact tool names without reflecting supplied names",()=>{
+  const tool={name:"PRIVATE_TOOL_NAME_CANARY",description:"Inspect the supplied values without modification.",
+    annotations:{readOnlyHint:true,destructiveHint:false},output_schema:{type:"object"}};
+  const {tools}=McpContractAuditSchema.parse({tools:[tool,{...tool,name:tool.name.toLowerCase()},
+    {...tool,name:` ${tool.name} `},tool]});
+  const r=reviewMcpToolContracts(tools);
+  assert.equal(r.status,"CONTRACT_REVIEW_HINTS");
+  assert.deepEqual(r.issues.map(x=>[x.tool_index,x.code,x.severity]),[
+    [3,"DUPLICATE_TOOL_NAME","medium"],[4,"DUPLICATE_TOOL_NAME","medium"]]);
+  assert.equal(r.independently_verified,false);
+  assert.equal(r.truncated,false);
+  assert.doesNotMatch(JSON.stringify(r),/private_tool_name_canary/i);
+});
+
 test("P4.4 detects conflicting publish policy, bypasses, duplication and ignores fenced content",()=>{
   const docs=[
     {source_id:"a",priority:"project",text:"Never publish without authorization.\nAlways verify the build."},
