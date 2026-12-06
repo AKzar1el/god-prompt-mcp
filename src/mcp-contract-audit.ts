@@ -43,6 +43,7 @@ function sensitiveArgumentName(name: string): boolean {
 
 export function reviewMcpToolContracts(tools: ContractTool[]) {
   const issues: ContractIssue[] = [];
+  let propertyCoverageLimited = false;
   for (let i = 0; i < tools.length; i++) {
     const item = tools[i]; const ix = i + 1;
     const name = normalizedName(item.name);
@@ -64,7 +65,13 @@ export function reviewMcpToolContracts(tools: ContractTool[]) {
       if (schema?.type !== "object") issues.push(flag(ix,"UNUSUAL_INPUT_SCHEMA","medium",
         "Check whether the declared input schema is a well-scoped object."));
       const properties = object(schema?.properties) ?? {};
-      for (const [key,value] of Object.entries(properties).slice(0, 35)) {
+      const entries = Object.entries(properties);
+      if (entries.length > 35) {
+        propertyCoverageLimited = true;
+        issues.push(flag(ix,"INPUT_PROPERTY_REVIEW_LIMIT","low",
+          "Only the first 35 top-level properties were eligible for inspection; review remaining properties separately."));
+      }
+      for (const [key,value] of entries.slice(0, 35)) {
         const p = object(value);
         if (sensitiveArgumentName(key) &&
             p && (p.type === "string" || (Array.isArray(p.type) && p.type.includes("string"))) && unsafeArgLimit(p)) {
@@ -76,15 +83,14 @@ export function reviewMcpToolContracts(tools: ContractTool[]) {
     }
     if (/\b(read[- ]only|does not mutate)\b/i.test(description) && hasWrites) issues.push(flag(ix,
       "DESCRIPTION_NAME_MISMATCH","low","Confirm actual side effects; natural-language descriptions are not enforcement."));
-    if (issues.length > 200) break;
   }
   return {
     status: issues.length ? "CONTRACT_REVIEW_HINTS" : "NO_DETERMINISTIC_SIGNALS",
     issues: issues.slice(0, 80),
-    truncated: issues.length > 80,
+    truncated: propertyCoverageLimited || issues.length > 80,
     reviewed_tools: tools.length,
     independently_verified: false,
-    warning: "Caller-supplied schemas were inspected without executing tools, validating server behavior or verifying annotations. These are heuristics, not vulnerabilities.",
+    warning: "Caller-supplied schemas were inspected without executing tools, validating server behavior or verifying annotations. These are heuristics, not vulnerabilities. A truncated result indicates limited property coverage or omitted findings.",
   };
 }
 
