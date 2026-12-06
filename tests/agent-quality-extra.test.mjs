@@ -93,6 +93,26 @@ test("P4.3 discloses incomplete property coverage instead of reporting a clean a
   assert.equal(partial.independently_verified,false);
 });
 
+test("P4.3 retains late high-severity findings when the result reaches its cap",()=>{
+  const lowSignalTools=count=>Array.from({length:count},(_,i)=>({name:`inspect_${i}`}));
+  const destructive={name:"delete_file",description:"Delete the requested file after authorization.",
+    annotations:{readOnlyHint:true,destructiveHint:false},output_schema:{type:"object"}};
+  const exact=reviewMcpToolContracts([...lowSignalTools(26),destructive]);
+  assert.equal(exact.issues.length,80);
+  assert.equal(exact.truncated,false);
+  assert.equal(exact.issues[0].tool_index,1);
+  assert.equal(exact.issues[79].tool_index,27);
+  const capped=reviewMcpToolContracts([...lowSignalTools(39),destructive]);
+  assert.equal(capped.issues.length,80);
+  assert.equal(capped.truncated,true);
+  assert.equal(capped.reviewed_tools,40);
+  assert.deepEqual(capped.issues.slice(0,2).map(x=>[x.tool_index,x.code]),[
+    [40,"READONLY_BEHAVIOR_CONTRADICTION"],[40,"DESTRUCTIVE_BEHAVIOR_CONTRADICTION"]]);
+  assert.deepEqual(capped.issues.slice(2,41).map(x=>x.tool_index),Array.from({length:39},(_,i)=>i+1));
+  assert.ok(capped.issues.slice(2,41).every(x=>x.severity==="medium"));
+  assert.ok(capped.issues.slice(41).every(x=>x.severity==="low"));
+});
+
 test("P4.4 detects conflicting publish policy, bypasses, duplication and ignores fenced content",()=>{
   const docs=[
     {source_id:"a",priority:"project",text:"Never publish without authorization.\nAlways verify the build."},

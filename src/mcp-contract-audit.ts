@@ -84,13 +84,19 @@ export function reviewMcpToolContracts(tools: ContractTool[]) {
     if (/\b(read[- ]only|does not mutate)\b/i.test(description) && hasWrites) issues.push(flag(ix,
       "DESCRIPTION_NAME_MISMATCH","low","Confirm actual side effects; natural-language descriptions are not enforcement."));
   }
+  const findingsLimited = issues.length > 80;
+  if (findingsLimited) {
+    const severityRank = {high:0,medium:1,low:2};
+    // Keep input order within each severity while retaining the most important hints.
+    issues.sort((a,b)=>severityRank[a.severity]-severityRank[b.severity]);
+  }
   return {
     status: issues.length ? "CONTRACT_REVIEW_HINTS" : "NO_DETERMINISTIC_SIGNALS",
     issues: issues.slice(0, 80),
-    truncated: propertyCoverageLimited || issues.length > 80,
+    truncated: propertyCoverageLimited || findingsLimited,
     reviewed_tools: tools.length,
     independently_verified: false,
-    warning: "Caller-supplied schemas were inspected without executing tools, validating server behavior or verifying annotations. These are heuristics, not vulnerabilities. A truncated result indicates limited property coverage or omitted findings.",
+    warning: "Caller-supplied schemas were inspected without executing tools, validating server behavior or verifying annotations. These are heuristics, not vulnerabilities. A truncated result indicates limited property coverage or omitted findings; capped findings prioritize higher severity.",
   };
 }
 
