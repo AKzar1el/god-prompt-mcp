@@ -27,7 +27,9 @@ function object(value: unknown): Record<string, unknown> | null {
 }
 function text(value: unknown): string { return typeof value === "string" ? value : ""; }
 function unsafeArgLimit(prop: Record<string, unknown>): boolean {
-  return !Number.isFinite(prop.maxLength) && !Array.isArray(prop.enum) && !Object.hasOwn(prop, "const");
+  const maxLength = prop.maxLength;
+  const validLength = typeof maxLength === "number" && Number.isInteger(maxLength) && maxLength >= 0;
+  return !validLength && !Array.isArray(prop.enum) && !Object.hasOwn(prop, "const");
 }
 
 function sensitiveArgumentName(name: string): boolean {
@@ -62,7 +64,7 @@ export function reviewMcpToolContracts(tools: ContractTool[]) {
       for (const [key,value] of Object.entries(properties).slice(0, 35)) {
         const p = object(value);
         if (sensitiveArgumentName(key) &&
-            p?.type === "string" && unsafeArgLimit(p)) {
+            p && (p.type === "string" || (Array.isArray(p.type) && p.type.includes("string"))) && unsafeArgLimit(p)) {
           issues.push(flag(ix,"UNBOUNDED_SENSITIVE_ARGUMENT","medium",
             "Constrain sensitive text arguments and validate access scope before execution."));
           break;

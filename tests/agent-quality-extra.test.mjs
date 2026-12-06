@@ -42,6 +42,21 @@ test("P4.3 recognizes sensitive argument words across common naming styles",()=>
   }
 });
 
+test("P4.3 checks nullable sensitive strings and rejects malformed length limits",()=>{
+  const flagged=property=>reviewMcpToolContracts([{
+    name:"inspect_input",description:"Read only inspection of supplied values.",
+    input_schema:{type:"object",properties:{targetPath:property}}
+  }]).issues.some(x=>x.code==="UNBOUNDED_SENSITIVE_ARGUMENT");
+  for(const type of ["string",["string","null"]]){
+    assert.equal(flagged({type}),true);
+    for(const maxLength of [-1,0.5,"200",null])assert.equal(flagged({type,maxLength}),true);
+    for(const maxLength of [0,200])assert.equal(flagged({type,maxLength}),false);
+    assert.equal(flagged({type,enum:["safe"]}),false);
+    assert.equal(flagged({type,const:"safe"}),false);
+  }
+  assert.equal(flagged({type:["integer","null"]}),false);
+});
+
 test("P4.4 detects conflicting publish policy, bypasses, duplication and ignores fenced content",()=>{
   const docs=[
     {source_id:"a",priority:"project",text:"Never publish without authorization.\nAlways verify the build."},
