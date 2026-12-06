@@ -166,6 +166,32 @@ test("P4.3 checks individual property schemas even after finding an unbounded se
   assert.deepEqual(review({targetPath:true}).issues.map(x=>x.code),["UNBOUNDED_SENSITIVE_ARGUMENT"]);
 });
 
+test("P4.3 detects malformed required declarations without echoing caller data",()=>{
+  const tool={name:"inspect_input",description:"Inspect supplied values without modification.",
+    annotations:{readOnlyHint:true,destructiveHint:false},output_schema:{type:"object"}};
+  const review=input_schema=>reviewMcpToolContracts(McpContractAuditSchema.parse({tools:[{...tool,input_schema}]}).tools);
+  for(const required of [null,true,42,"PRIVATE_REQUIRED_CANARY",{},[42],["PRIVATE_REQUIRED_CANARY","PRIVATE_REQUIRED_CANARY"]]){
+    const r=review({type:"object",required});
+    assert.deepEqual(r.issues.map(x=>[x.tool_index,x.code,x.severity]),[[1,"INPUT_REQUIRED_MALFORMED","medium"]]);
+    assert.equal(r.independently_verified,false);
+    assert.equal(r.truncated,false);
+    assert.doesNotMatch(JSON.stringify(r),/PRIVATE_REQUIRED_CANARY/);
+  }
+  const names=Array.from({length:35},(_,i)=>`field_${i}`);
+  for(const input_schema of [{type:"object"},{type:"object",required:[]},
+    {type:"object",required:["not_declared_in_properties",""]},{type:"object",required:names}]){
+    const r=review(input_schema);
+    assert.equal(r.status,"NO_DETERMINISTIC_SIGNALS");
+    assert.equal(r.truncated,false);
+  }
+  const limited=review({type:"object",required:[...names,42]});
+  assert.deepEqual(limited.issues.map(x=>x.code),["INPUT_REQUIRED_REVIEW_LIMIT"]);
+  assert.equal(limited.truncated,true);
+  const malformedAndLimited=review({type:"object",required:[names[0],...names]});
+  assert.deepEqual(malformedAndLimited.issues.map(x=>x.code).sort(),["INPUT_REQUIRED_MALFORMED","INPUT_REQUIRED_REVIEW_LIMIT"]);
+  assert.equal(malformedAndLimited.truncated,true);
+});
+
 test("P4.4 detects conflicting publish policy, bypasses, duplication and ignores fenced content",()=>{
   const docs=[
     {source_id:"a",priority:"project",text:"Never publish without authorization.\nAlways verify the build."},

@@ -44,7 +44,7 @@ function sensitiveArgumentName(name: string): boolean {
 export function reviewMcpToolContracts(tools: ContractTool[]) {
   const issues: ContractIssue[] = [];
   const seenNames = new Map<string, number>();
-  let propertyCoverageLimited = false;
+  let schemaCoverageLimited = false;
   for (let i = 0; i < tools.length; i++) {
     const item = tools[i]; const ix = i + 1;
     const firstIndex = seenNames.get(item.name);
@@ -71,12 +71,30 @@ export function reviewMcpToolContracts(tools: ContractTool[]) {
       const schema = object(item.input_schema);
       if (schema?.type !== "object") issues.push(flag(ix,"UNUSUAL_INPUT_SCHEMA","medium",
         "Check whether the declared input schema is a well-scoped object."));
+      if (schema && Object.hasOwn(schema,"required")) {
+        const required = schema.required;
+        let malformed = !Array.isArray(required);
+        if (Array.isArray(required)) {
+          if (required.length > 35) {
+            schemaCoverageLimited = true;
+            issues.push(flag(ix,"INPUT_REQUIRED_REVIEW_LIMIT","low",
+              "Only the first 35 required entries were eligible for inspection; review remaining entries separately."));
+          }
+          const names = new Set<string>();
+          for (const entry of required.slice(0,35)) {
+            if (typeof entry !== "string" || names.has(entry)) { malformed = true; break; }
+            names.add(entry);
+          }
+        }
+        if (malformed) issues.push(flag(ix,"INPUT_REQUIRED_MALFORMED","medium",
+          "Declare required properties as an array of unique strings."));
+      }
       const properties = object(schema?.properties);
       if (schema && Object.hasOwn(schema,"properties") && !properties) issues.push(flag(ix,
         "INPUT_PROPERTIES_NOT_OBJECT","medium","Supply an object mapping property names to schemas before reviewing argument constraints."));
       const entries = Object.entries(properties ?? {});
       if (entries.length > 35) {
-        propertyCoverageLimited = true;
+        schemaCoverageLimited = true;
         issues.push(flag(ix,"INPUT_PROPERTY_REVIEW_LIMIT","low",
           "Only the first 35 top-level properties were eligible for inspection; review remaining properties separately."));
       }
@@ -109,10 +127,10 @@ export function reviewMcpToolContracts(tools: ContractTool[]) {
   return {
     status: issues.length ? "CONTRACT_REVIEW_HINTS" : "NO_DETERMINISTIC_SIGNALS",
     issues: issues.slice(0, 80),
-    truncated: propertyCoverageLimited || findingsLimited,
+    truncated: schemaCoverageLimited || findingsLimited,
     reviewed_tools: tools.length,
     independently_verified: false,
-    warning: "Caller-supplied schemas were inspected without executing tools, validating server behavior or verifying annotations. These are heuristics, not vulnerabilities. A truncated result indicates limited property coverage or omitted findings; capped findings prioritize higher severity.",
+    warning: "Caller-supplied schemas were inspected without executing tools, validating server behavior or verifying annotations. These are heuristics, not vulnerabilities. A truncated result indicates limited property or required-entry coverage or omitted findings; capped findings prioritize higher severity.",
   };
 }
 
