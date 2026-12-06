@@ -148,6 +148,24 @@ test("P4.3 reports missing input evidence and malformed property maps without ec
   }
 });
 
+test("P4.3 checks individual property schemas even after finding an unbounded sensitive argument",()=>{
+  const tool={name:"inspect_input",description:"Inspect supplied values without modification.",
+    annotations:{readOnlyHint:true,destructiveHint:false},output_schema:{type:"object"}};
+  const review=properties=>reviewMcpToolContracts(McpContractAuditSchema.parse({tools:[{
+    ...tool,input_schema:{type:"object",properties}
+  }]}).tools);
+  for(const malformed of [null,[],42,"PRIVATE_PROPERTY_CANARY"]){
+    const r=review({targetPath:true,first:malformed,second:malformed,shellCommand:{type:"string"}});
+    assert.deepEqual(r.issues.map(x=>x.code).sort(),[
+      "INPUT_PROPERTY_SCHEMA_MALFORMED","UNBOUNDED_SENSITIVE_ARGUMENT"]);
+    assert.equal(r.independently_verified,false);
+    assert.doesNotMatch(JSON.stringify(r),/PRIVATE_PROPERTY_CANARY/);
+  }
+  const valid=review({targetPath:false,allowed:true,command:{type:"string",maxLength:100}});
+  assert.equal(valid.status,"NO_DETERMINISTIC_SIGNALS");
+  assert.deepEqual(review({targetPath:true}).issues.map(x=>x.code),["UNBOUNDED_SENSITIVE_ARGUMENT"]);
+});
+
 test("P4.4 detects conflicting publish policy, bypasses, duplication and ignores fenced content",()=>{
   const docs=[
     {source_id:"a",priority:"project",text:"Never publish without authorization.\nAlways verify the build."},
