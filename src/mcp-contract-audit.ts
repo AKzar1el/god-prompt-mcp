@@ -30,6 +30,12 @@ function unsafeArgLimit(prop: Record<string, unknown>): boolean {
   return !Number.isFinite(prop.maxLength) && !Array.isArray(prop.enum) && !Object.hasOwn(prop, "const");
 }
 
+function sensitiveArgumentName(name: string): boolean {
+  // Match whole words across snake_case, kebab-case, camelCase and acronym boundaries.
+  const words = name.replace(/([a-z0-9])([A-Z])/g, "$1_$2").replace(/([A-Z])([A-Z][a-z])/g, "$1_$2");
+  return /(?:^|[_-])(?:command|script|code|url|shell|path)(?:$|[_-])/i.test(words);
+}
+
 export function reviewMcpToolContracts(tools: ContractTool[]) {
   const issues: ContractIssue[] = [];
   for (let i = 0; i < tools.length; i++) {
@@ -55,7 +61,7 @@ export function reviewMcpToolContracts(tools: ContractTool[]) {
       const properties = object(schema?.properties) ?? {};
       for (const [key,value] of Object.entries(properties).slice(0, 35)) {
         const p = object(value);
-        if (/(?:^|_)(?:command|script|code|url|shell|path)(?:$|_)/i.test(key) &&
+        if (sensitiveArgumentName(key) &&
             p?.type === "string" && unsafeArgLimit(p)) {
           issues.push(flag(ix,"UNBOUNDED_SENSITIVE_ARGUMENT","medium",
             "Constrain sensitive text arguments and validate access scope before execution."));
