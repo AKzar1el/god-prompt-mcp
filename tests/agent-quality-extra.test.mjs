@@ -76,6 +76,23 @@ test("P4.3 checks nullable sensitive strings and rejects malformed length limits
   assert.equal(flagged({type:["integer","null"]}),false);
 });
 
+test("P4.3 discloses incomplete property coverage instead of reporting a clean audit",()=>{
+  const properties=Object.fromEntries(Array.from({length:35},(_,i)=>[`field_${i}`,{type:"string"}]));
+  const tool={name:"inspect_input",description:"Read only inspection of supplied values.",
+    annotations:{readOnlyHint:true,destructiveHint:false},output_schema:{type:"object"},
+    input_schema:{type:"object",properties}};
+  const complete=reviewMcpToolContracts([tool]);
+  assert.equal(complete.status,"NO_DETERMINISTIC_SIGNALS");
+  assert.equal(complete.truncated,false);
+  const partial=reviewMcpToolContracts([{...tool,input_schema:{type:"object",
+    properties:{...properties,targetPath:{type:"string"}}}}]);
+  assert.equal(partial.status,"CONTRACT_REVIEW_HINTS");
+  assert.equal(partial.truncated,true);
+  assert.ok(partial.issues.some(x=>x.code==="INPUT_PROPERTY_REVIEW_LIMIT"&&x.tool_index===1));
+  assert.equal(partial.reviewed_tools,1);
+  assert.equal(partial.independently_verified,false);
+});
+
 test("P4.4 detects conflicting publish policy, bypasses, duplication and ignores fenced content",()=>{
   const docs=[
     {source_id:"a",priority:"project",text:"Never publish without authorization.\nAlways verify the build."},
