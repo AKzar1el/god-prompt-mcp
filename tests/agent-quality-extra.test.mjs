@@ -27,6 +27,21 @@ test("P4.3 does not echo secrets from schema or claim behavioral validation",()=
   assert.equal(McpContractAuditSchema.safeParse({tools:[{name:"x",description:"works",unknown:true}]}).success,false);
 });
 
+test("P4.3 recognizes sensitive argument words across common naming styles",()=>{
+  const review=(key,property={type:"string"})=>reviewMcpToolContracts([{
+    name:"inspect_input",description:"Read only inspection of supplied values.",
+    input_schema:{type:"object",properties:{[key]:property}}
+  }]).issues.some(x=>x.code==="UNBOUNDED_SENSITIVE_ARGUMENT");
+  for(const key of ["command","shell_command","shellCommand","filePath","target-url","targetURL","URLValue","ScriptText"]){
+    assert.equal(review(key),true,key);
+    assert.equal(review(key,{type:"string",maxLength:200}),false,key);
+    assert.equal(review(key,{type:"integer"}),false,key);
+  }
+  for(const key of ["zipcode","pathology","description"]){
+    assert.equal(review(key),false,key);
+  }
+});
+
 test("P4.4 detects conflicting publish policy, bypasses, duplication and ignores fenced content",()=>{
   const docs=[
     {source_id:"a",priority:"project",text:"Never publish without authorization.\nAlways verify the build."},
