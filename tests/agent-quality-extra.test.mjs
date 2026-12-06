@@ -30,7 +30,7 @@ test("P4.3 does not echo secrets from schema or claim behavioral validation",()=
 test("P4.3 recognizes tool side-effect words across common naming styles",()=>{
   const codes=name=>reviewMcpToolContracts([{
     name,description:"Read only inspection of supplied values without modification.",
-    annotations:{readOnlyHint:true,destructiveHint:false},output_schema:{type:"object"}
+    annotations:{readOnlyHint:true,destructiveHint:false},input_schema:{type:"object"},output_schema:{type:"object"}
   }]).issues.map(x=>x.code);
   for(const name of ["delete_file","deleteFile","DeleteFile","removeURL","URLDelete","drop-table","purgeCache"]){
     assert.ok(codes(name).includes("READONLY_BEHAVIOR_CONTRADICTION"),name);
@@ -94,9 +94,9 @@ test("P4.3 discloses incomplete property coverage instead of reporting a clean a
 });
 
 test("P4.3 retains late high-severity findings when the result reaches its cap",()=>{
-  const lowSignalTools=count=>Array.from({length:count},(_,i)=>({name:`inspect_${i}`}));
+  const lowSignalTools=count=>Array.from({length:count},(_,i)=>({name:`inspect_${i}`,input_schema:{type:"object"}}));
   const destructive={name:"delete_file",description:"Delete the requested file after authorization.",
-    annotations:{readOnlyHint:true,destructiveHint:false},output_schema:{type:"object"}};
+    annotations:{readOnlyHint:true,destructiveHint:false},input_schema:{type:"object"},output_schema:{type:"object"}};
   const exact=reviewMcpToolContracts([...lowSignalTools(26),destructive]);
   assert.equal(exact.issues.length,80);
   assert.equal(exact.truncated,false);
@@ -115,7 +115,7 @@ test("P4.3 retains late high-severity findings when the result reaches its cap",
 
 test("P4.3 reports repeated exact tool names without reflecting supplied names",()=>{
   const tool={name:"PRIVATE_TOOL_NAME_CANARY",description:"Inspect the supplied values without modification.",
-    annotations:{readOnlyHint:true,destructiveHint:false},output_schema:{type:"object"}};
+    annotations:{readOnlyHint:true,destructiveHint:false},input_schema:{type:"object"},output_schema:{type:"object"}};
   const {tools}=McpContractAuditSchema.parse({tools:[tool,{...tool,name:tool.name.toLowerCase()},
     {...tool,name:` ${tool.name} `},tool]});
   const r=reviewMcpToolContracts(tools);
@@ -125,6 +125,27 @@ test("P4.3 reports repeated exact tool names without reflecting supplied names",
   assert.equal(r.independently_verified,false);
   assert.equal(r.truncated,false);
   assert.doesNotMatch(JSON.stringify(r),/private_tool_name_canary/i);
+});
+
+test("P4.3 reports missing input evidence and malformed property maps without echoing values",()=>{
+  const tool={name:"inspect_input",description:"Inspect supplied values without modification.",
+    annotations:{readOnlyHint:true,destructiveHint:false},output_schema:{type:"object"}};
+  const review=input=>reviewMcpToolContracts(McpContractAuditSchema.parse({tools:[input]}).tools);
+  const absent=review(tool);
+  assert.equal(absent.status,"CONTRACT_REVIEW_HINTS");
+  assert.deepEqual(absent.issues.map(x=>[x.tool_index,x.code,x.severity]),[[1,"INPUT_SCHEMA_ABSENT","low"]]);
+  for(const properties of [null,[],true,42,"PRIVATE_PROPERTIES_CANARY"]){
+    const result=review({...tool,input_schema:{type:"object",properties}});
+    assert.deepEqual(result.issues.map(x=>[x.tool_index,x.code,x.severity]),[[1,"INPUT_PROPERTIES_NOT_OBJECT","medium"]]);
+    assert.equal(result.independently_verified,false);
+    assert.doesNotMatch(JSON.stringify(result),/PRIVATE_PROPERTIES_CANARY/);
+  }
+  for(const input_schema of [{type:"object"},{type:"object",properties:{}},
+    {type:"object",properties:{allowed:true,denied:false}}]){
+    const result=review({...tool,input_schema});
+    assert.equal(result.status,"NO_DETERMINISTIC_SIGNALS");
+    assert.equal(result.truncated,false);
+  }
 });
 
 test("P4.4 detects conflicting publish policy, bypasses, duplication and ignores fenced content",()=>{

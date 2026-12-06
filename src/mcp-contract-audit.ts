@@ -65,12 +65,16 @@ export function reviewMcpToolContracts(tools: ContractTool[]) {
       "Review whether the tool may delete resources and correct descriptive safety hints."));
     if (!item.output_schema) issues.push(flag(ix,"OUTPUT_SCHEMA_ABSENT","low",
       "Consider a bounded structured result contract for reliable agent consumption."));
-    if (item.input_schema) {
+    if (!item.input_schema) issues.push(flag(ix,"INPUT_SCHEMA_ABSENT","low",
+      "Supply the declared input schema; argument constraints cannot be reviewed without it."));
+    else {
       const schema = object(item.input_schema);
       if (schema?.type !== "object") issues.push(flag(ix,"UNUSUAL_INPUT_SCHEMA","medium",
         "Check whether the declared input schema is a well-scoped object."));
-      const properties = object(schema?.properties) ?? {};
-      const entries = Object.entries(properties);
+      const properties = object(schema?.properties);
+      if (schema && Object.hasOwn(schema,"properties") && !properties) issues.push(flag(ix,
+        "INPUT_PROPERTIES_NOT_OBJECT","medium","Supply an object mapping property names to schemas before reviewing argument constraints."));
+      const entries = Object.entries(properties ?? {});
       if (entries.length > 35) {
         propertyCoverageLimited = true;
         issues.push(flag(ix,"INPUT_PROPERTY_REVIEW_LIMIT","low",
