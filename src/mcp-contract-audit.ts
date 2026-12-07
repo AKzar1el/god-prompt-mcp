@@ -88,6 +88,26 @@ function reviewAdditionalProperties(schema: Record<string, unknown> | null, ix: 
     "Declare additionalProperties as a boolean or an object schema."));
 }
 
+function reviewPatternProperties(schema: Record<string, unknown> | null, ix: number,
+  direction: "INPUT" | "OUTPUT", issues: ContractIssue[]): boolean {
+  if (!schema || !Object.hasOwn(schema,"patternProperties")) return false;
+  const patterns = object(schema.patternProperties);
+  if (!patterns) {
+    issues.push(flag(ix,`${direction}_PATTERN_PROPERTIES_NOT_OBJECT`,"medium",
+      "Supply an object mapping property patterns to schemas."));
+    return false;
+  }
+  // Inspect schema values only; never compile or execute caller-supplied patterns.
+  const entries = Object.values(patterns);
+  const limited = entries.length > 35;
+  if (limited) issues.push(flag(ix,`${direction}_PATTERN_PROPERTY_REVIEW_LIMIT`,"low",
+    "Only the first 35 top-level pattern property schemas were eligible for inspection."));
+  if (entries.slice(0,35).some(value => !object(value) && typeof value !== "boolean")) issues.push(flag(ix,
+    `${direction}_PATTERN_PROPERTY_SCHEMA_MALFORMED`,"medium",
+    "Supply an object or boolean schema for each declared property pattern."));
+  return limited;
+}
+
 export function reviewMcpToolContracts(tools: ContractTool[]) {
   const issues: ContractIssue[] = [];
   const seenNames = new Map<string, number>();
@@ -118,6 +138,7 @@ export function reviewMcpToolContracts(tools: ContractTool[]) {
         "Check whether the declared structured result schema is a well-scoped object."));
       if (reviewRequired(schema,ix,"OUTPUT",issues)) schemaCoverageLimited = true;
       reviewAdditionalProperties(schema,ix,"OUTPUT",issues);
+      if (reviewPatternProperties(schema,ix,"OUTPUT",issues)) schemaCoverageLimited = true;
       const properties = object(schema?.properties);
       if (schema && Object.hasOwn(schema,"properties") && !properties) issues.push(flag(ix,
         "OUTPUT_PROPERTIES_NOT_OBJECT","medium","Supply an object mapping result property names to schemas."));
@@ -138,6 +159,7 @@ export function reviewMcpToolContracts(tools: ContractTool[]) {
         "Check whether the declared input schema is a well-scoped object."));
       if (reviewRequired(schema,ix,"INPUT",issues)) schemaCoverageLimited = true;
       reviewAdditionalProperties(schema,ix,"INPUT",issues);
+      if (reviewPatternProperties(schema,ix,"INPUT",issues)) schemaCoverageLimited = true;
       const properties = object(schema?.properties);
       if (schema && Object.hasOwn(schema,"properties") && !properties) issues.push(flag(ix,
         "INPUT_PROPERTIES_NOT_OBJECT","medium","Supply an object mapping property names to schemas before reviewing argument constraints."));
@@ -179,7 +201,7 @@ export function reviewMcpToolContracts(tools: ContractTool[]) {
     truncated: schemaCoverageLimited || findingsLimited,
     reviewed_tools: tools.length,
     independently_verified: false,
-    warning: "Caller-supplied schemas were inspected without executing tools, validating server behavior or verifying annotations. These are heuristics, not vulnerabilities. A truncated result indicates limited property or required-entry coverage or omitted findings; capped findings prioritize higher severity.",
+    warning: "Caller-supplied schemas were inspected without executing tools, validating server behavior or verifying annotations. These are heuristics, not vulnerabilities. Property patterns are not evaluated. A truncated result indicates limited property or required-entry coverage or omitted findings; capped findings prioritize higher severity.",
   };
 }
 

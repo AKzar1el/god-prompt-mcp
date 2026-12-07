@@ -344,6 +344,44 @@ test("P4.3 detects required properties whose boolean schema rejects every value"
     ["INPUT_REQUIRED_PROPERTY_FALSE_SCHEMA","OUTPUT_REQUIRED_PROPERTY_FALSE_SCHEMA"]);
 });
 
+test("P4.3 reviews pattern property schemas without evaluating or reflecting patterns",()=>{
+  const tool={name:"inspect_input",description:"Inspect supplied values without modification.",
+    annotations:{readOnlyHint:true,destructiveHint:false}};
+  const base={type:"object"};
+  const review=(input_schema,output_schema)=>reviewMcpToolContracts(
+    McpContractAuditSchema.parse({tools:[{...tool,input_schema,output_schema}]}).tools);
+  const key="PRIVATE_PATTERN_CANARY";
+  for(const [patternProperties,suffix] of [
+    [null,"PATTERN_PROPERTIES_NOT_OBJECT"],[[],"PATTERN_PROPERTIES_NOT_OBJECT"],
+    [true,"PATTERN_PROPERTIES_NOT_OBJECT"],[key,"PATTERN_PROPERTIES_NOT_OBJECT"],
+    [{[key]:null},"PATTERN_PROPERTY_SCHEMA_MALFORMED"],
+    [{[key]:[]},"PATTERN_PROPERTY_SCHEMA_MALFORMED"],
+    [{[key]:key},"PATTERN_PROPERTY_SCHEMA_MALFORMED"],
+  ]){
+    const schema={...base,patternProperties};
+    for(const [input,output,direction] of [[schema,base,"INPUT"],[base,schema,"OUTPUT"]]){
+      const r=review(input,output);
+      assert.deepEqual(r.issues.map(x=>[x.tool_index,x.code,x.severity]),[[1,`${direction}_${suffix}`,"medium"]]);
+      assert.equal(r.truncated,false);
+      assert.equal(r.independently_verified,false);
+      assert.doesNotMatch(JSON.stringify(r),/PRIVATE_PATTERN_CANARY/);
+    }
+  }
+  for(const patternProperties of [{},{"^x":true,"^y":false,"[":{type:"string"}}]){
+    const schema={...base,patternProperties};
+    assert.equal(review(schema,schema).status,"NO_DETERMINISTIC_SIGNALS");
+  }
+  const patterns=Object.fromEntries(Array.from({length:35},(_,i)=>[`^field_${i}$`,true]));
+  assert.equal(review({...base,patternProperties:patterns},base).truncated,false);
+  const late=review({...base,patternProperties:{...patterns,late:null}},base);
+  assert.deepEqual(late.issues.map(x=>x.code),["INPUT_PATTERN_PROPERTY_REVIEW_LIMIT"]);
+  assert.equal(late.truncated,true);
+  const early=review(base,{...base,patternProperties:{early:null,...patterns}});
+  assert.deepEqual(early.issues.map(x=>x.code).sort(),
+    ["OUTPUT_PATTERN_PROPERTY_REVIEW_LIMIT","OUTPUT_PATTERN_PROPERTY_SCHEMA_MALFORMED"]);
+  assert.equal(early.truncated,true);
+});
+
 test("P4.3 detects malformed output property schemas and discloses bounded coverage",()=>{
   const tool={name:"inspect_input",description:"Inspect supplied values without modification.",
     annotations:{readOnlyHint:true,destructiveHint:false},input_schema:{type:"object"}};
