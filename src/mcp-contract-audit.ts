@@ -191,6 +191,21 @@ function reviewDependentRequired(schema: Record<string, unknown> | null, ix: num
       requiredNames.size <= schema.maxProperties && mandatoryNames.size > schema.maxProperties)
     issues.push(flag(ix,`${direction}_DEPENDENT_REQUIRED_EXCEEDS_MAX_PROPERTIES`,"medium",
       "Allow enough properties to contain mandatory keys and their inspected transitive dependencies or revise the dependencies."));
+  if (!malformed && schema.type === "object") {
+    const derivedNames = [...mandatoryNames].filter(name => !requiredNames.has(name));
+    const properties = object(schema.properties);
+    const patterns = object(schema.patternProperties);
+    if (properties && derivedNames.some(name => Object.hasOwn(properties,name) && properties[name] === false))
+      issues.push(flag(ix,`${direction}_DEPENDENT_REQUIRED_PROPERTY_FALSE_SCHEMA`,"medium",
+        "Allow a value for each mandatory dependent property or revise the dependency; a false schema rejects every value."));
+    // Nonempty or malformed pattern maps preclude a deterministic closed-key finding.
+    if (schema.additionalProperties === false &&
+        (!Object.hasOwn(schema,"properties") || properties) &&
+        (!Object.hasOwn(schema,"patternProperties") || (patterns && Object.keys(patterns).length === 0)) &&
+        derivedNames.some(name => !properties || !Object.hasOwn(properties,name)))
+      issues.push(flag(ix,`${direction}_DEPENDENT_REQUIRED_PROPERTY_DISALLOWED`,"medium",
+        "Declare mandatory dependent keys in the closed object's properties or revise the dependencies."));
+  }
   return limited;
 }
 

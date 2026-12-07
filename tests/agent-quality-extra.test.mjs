@@ -517,6 +517,32 @@ test("P4.3 follows mandatory transitive dependencies without activating optional
   assert.equal(r.truncated,true);
 });
 
+test("P4.3 detects mandatory dependent keys rejected by object property schemas",()=>{
+  const tool={name:"inspect_input",description:"Inspect supplied values without modification.",
+    annotations:{readOnlyHint:true,destructiveHint:false}};
+  const base={type:"object"};
+  const review=(input_schema,output_schema)=>reviewMcpToolContracts(
+    McpContractAuditSchema.parse({tools:[{...tool,input_schema,output_schema}]}).tools);
+  const key="PRIVATE_DEPENDENT_KEY_CANARY";
+  const chain={...base,required:["root"],dependentRequired:{root:["middle"],middle:[key]},
+    properties:{root:true,middle:true}};
+  const closed={...chain,additionalProperties:false};
+  const impossible={...chain,properties:{...chain.properties,[key]:false}};
+  for(const [schema,suffix] of [[closed,"PROPERTY_DISALLOWED"],[impossible,"PROPERTY_FALSE_SCHEMA"]]){
+    for(const [input,output,direction] of [[schema,base,"INPUT"],[base,schema,"OUTPUT"]]){
+      const r=review(input,output);
+      assert.deepEqual(r.issues.map(x=>[x.code,x.severity]),[[`${direction}_DEPENDENT_REQUIRED_${suffix}`,"medium"]]);
+      assert.equal(r.truncated,false);
+      assert.equal(r.independently_verified,false);
+      assert.doesNotMatch(JSON.stringify(r),new RegExp(key));
+    }
+  }
+  for(const schema of [chain,{...closed,properties:{...chain.properties,[key]:true}},
+    {...closed,patternProperties:{"[":true}},{...impossible,required:[]},
+    {...closed,dependentRequired:{optional:[key]}}])
+    assert.equal(review(schema,schema).status,"NO_DETERMINISTIC_SIGNALS");
+});
+
 test("P4.3 detects required properties whose boolean schema rejects every value",()=>{
   const tool={name:"inspect_input",description:"Inspect supplied values without modification.",
     annotations:{readOnlyHint:true,destructiveHint:false}};
