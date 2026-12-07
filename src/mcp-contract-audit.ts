@@ -32,6 +32,17 @@ function unsafeArgLimit(prop: Record<string, unknown>): boolean {
   return !validLength && !Array.isArray(prop.enum) && !Object.hasOwn(prop, "const");
 }
 
+const schemaAnnotationKeywords = new Set([
+  "$comment", "title", "description", "default", "examples", "deprecated", "readOnly", "writeOnly",
+]);
+
+function admitsUnboundedSensitiveText(prop: Record<string, unknown>): boolean {
+  // Empty and annotation-only schemas, like true, place no constraints on string values.
+  // Leave references, compositions and unfamiliar keywords to a full schema validator.
+  return Object.keys(prop).every(key => schemaAnnotationKeywords.has(key)) ||
+    ((prop.type === "string" || (Array.isArray(prop.type) && prop.type.includes("string"))) && unsafeArgLimit(prop));
+}
+
 function normalizedName(name: string): string {
   // Match whole words across snake_case, kebab-case, camelCase and acronym boundaries.
   return name.replace(/([a-z0-9])([A-Z])/g, "$1_$2").replace(/([A-Z])([A-Z][a-z])/g, "$1_$2").toLowerCase();
@@ -179,7 +190,7 @@ export function reviewMcpToolContracts(tools: ContractTool[]) {
             "Supply an object or boolean schema for each declared input property."));
         }
         if (!unboundedArgumentFound && sensitiveArgumentName(key) &&
-            (value === true || (p && (p.type === "string" || (Array.isArray(p.type) && p.type.includes("string"))) && unsafeArgLimit(p)))) {
+            (value === true || (p && admitsUnboundedSensitiveText(p)))) {
           unboundedArgumentFound = true;
           issues.push(flag(ix,"UNBOUNDED_SENSITIVE_ARGUMENT","medium",
             "Constrain sensitive text arguments and validate access scope before execution."));
