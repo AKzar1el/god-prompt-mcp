@@ -52,6 +52,24 @@ function sensitiveArgumentName(name: string): boolean {
   return /(?:^|[_-])(?:command|script|code|url|shell|path)(?:$|[_-])/.test(normalizedName(name));
 }
 
+function validPropertyCount(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0;
+}
+
+function reviewPropertyCounts(schema: Record<string, unknown> | null, ix: number,
+  direction: "INPUT" | "OUTPUT", issues: ContractIssue[]): void {
+  if (!schema) return;
+  const min = schema.minProperties;
+  const max = schema.maxProperties;
+  if ((Object.hasOwn(schema,"minProperties") && !validPropertyCount(min)) ||
+      (Object.hasOwn(schema,"maxProperties") && !validPropertyCount(max))) issues.push(flag(ix,
+    `${direction}_PROPERTY_COUNT_MALFORMED`,"medium",
+    "Declare minProperties and maxProperties as nonnegative integers."));
+  if (schema.type === "object" && validPropertyCount(min) && validPropertyCount(max) && min > max)
+    issues.push(flag(ix,`${direction}_PROPERTY_COUNT_CONTRADICTION`,"medium",
+      "Ensure minProperties does not exceed maxProperties so an object can satisfy both bounds."));
+}
+
 function reviewRequired(schema: Record<string, unknown> | null, ix: number,
   direction: "INPUT" | "OUTPUT", issues: ContractIssue[]): boolean {
   if (!schema || !Object.hasOwn(schema,"required")) return false;
@@ -69,6 +87,11 @@ function reviewRequired(schema: Record<string, unknown> | null, ix: number,
       if (typeof entry !== "string" || names.has(entry)) { malformed = true; break; }
       names.add(entry);
     }
+    // A verified prefix of distinct required names is already a lower bound on object size.
+    if (!malformed && schema.type === "object" && validPropertyCount(schema.maxProperties) &&
+        names.size > schema.maxProperties) issues.push(flag(ix,
+      `${direction}_REQUIRED_COUNT_EXCEEDS_MAX_PROPERTIES`,"medium",
+      "Allow enough properties to contain all required keys or reduce the required set."));
     // A closed object cannot contain a required key absent from both local property maps.
     // Skip nonempty pattern maps rather than evaluating caller-supplied regular expressions.
     const properties = object(schema.properties);
@@ -148,6 +171,7 @@ export function reviewMcpToolContracts(tools: ContractTool[]) {
       if (schema?.type !== "object") issues.push(flag(ix,"UNUSUAL_OUTPUT_SCHEMA","medium",
         "Check whether the declared structured result schema is a well-scoped object."));
       if (reviewRequired(schema,ix,"OUTPUT",issues)) schemaCoverageLimited = true;
+      reviewPropertyCounts(schema,ix,"OUTPUT",issues);
       reviewAdditionalProperties(schema,ix,"OUTPUT",issues);
       if (reviewPatternProperties(schema,ix,"OUTPUT",issues)) schemaCoverageLimited = true;
       const properties = object(schema?.properties);
@@ -169,6 +193,7 @@ export function reviewMcpToolContracts(tools: ContractTool[]) {
       if (schema?.type !== "object") issues.push(flag(ix,"UNUSUAL_INPUT_SCHEMA","medium",
         "Check whether the declared input schema is a well-scoped object."));
       if (reviewRequired(schema,ix,"INPUT",issues)) schemaCoverageLimited = true;
+      reviewPropertyCounts(schema,ix,"INPUT",issues);
       reviewAdditionalProperties(schema,ix,"INPUT",issues);
       if (reviewPatternProperties(schema,ix,"INPUT",issues)) schemaCoverageLimited = true;
       const properties = object(schema?.properties);

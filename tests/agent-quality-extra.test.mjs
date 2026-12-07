@@ -331,6 +331,43 @@ test("P4.3 detects required keys forbidden by closed input and output schemas",(
     ["INPUT_REQUIRED_PROPERTY_DISALLOWED","OUTPUT_REQUIRED_PROPERTY_DISALLOWED"]);
 });
 
+test("P4.3 detects malformed and contradictory object property bounds",()=>{
+  const tool={name:"inspect_input",description:"Inspect supplied values without modification.",
+    annotations:{readOnlyHint:true,destructiveHint:false}};
+  const base={type:"object"};
+  const review=(input_schema,output_schema)=>reviewMcpToolContracts(
+    McpContractAuditSchema.parse({tools:[{...tool,input_schema,output_schema}]}).tools);
+  for(const [schema,suffix] of [
+    [{...base,minProperties:-1},"PROPERTY_COUNT_MALFORMED"],
+    [{...base,maxProperties:1.5},"PROPERTY_COUNT_MALFORMED"],
+    [{...base,maxProperties:"PRIVATE_CARDINALITY_CANARY"},"PROPERTY_COUNT_MALFORMED"],
+    [{...base,minProperties:2,maxProperties:1},"PROPERTY_COUNT_CONTRADICTION"],
+    [{...base,required:["PRIVATE_CARDINALITY_CANARY"],maxProperties:0},"REQUIRED_COUNT_EXCEEDS_MAX_PROPERTIES"],
+  ]){
+    for(const [input,output,direction] of [[schema,base,"INPUT"],[base,schema,"OUTPUT"]]){
+      const r=review(input,output);
+      assert.deepEqual(r.issues.map(x=>[x.tool_index,x.code,x.severity]),[[1,`${direction}_${suffix}`,"medium"]]);
+      assert.equal(r.truncated,false);
+      assert.equal(r.independently_verified,false);
+      assert.doesNotMatch(JSON.stringify(r),/PRIVATE_CARDINALITY_CANARY/);
+    }
+  }
+  for(const schema of [{...base,minProperties:0,maxProperties:0,required:[]},
+    {...base,minProperties:1,maxProperties:1,required:["a"]},
+    {...base,maxProperties:2,required:["a","b"]},{...base,minProperties:3}])
+    assert.equal(review(schema,schema).status,"NO_DETERMINISTIC_SIGNALS");
+  assert.deepEqual(review({...base,maxProperties:0,required:["a","a"]},base).issues.map(x=>x.code),
+    ["INPUT_REQUIRED_MALFORMED"]);
+  const names=Array.from({length:36},(_,i)=>`field_${i}`);
+  const bounded=review({...base,maxProperties:34,required:names},base);
+  assert.deepEqual(bounded.issues.map(x=>x.code).sort(),
+    ["INPUT_REQUIRED_COUNT_EXCEEDS_MAX_PROPERTIES","INPUT_REQUIRED_REVIEW_LIMIT"]);
+  assert.equal(bounded.truncated,true);
+  const beyond=review({...base,maxProperties:35,required:names},base);
+  assert.deepEqual(beyond.issues.map(x=>x.code),["INPUT_REQUIRED_REVIEW_LIMIT"]);
+  assert.equal(beyond.truncated,true);
+});
+
 test("P4.3 detects required properties whose boolean schema rejects every value",()=>{
   const tool={name:"inspect_input",description:"Inspect supplied values without modification.",
     annotations:{readOnlyHint:true,destructiveHint:false}};
