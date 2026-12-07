@@ -273,6 +273,24 @@ function reviewComposition(schema: Record<string, unknown> | null, ix: number,
     else if (value === true) issues.push(flag(ix,`${direction}_NOT_CONTRADICTION`,"medium",
       "Remove or narrow the true negated schema; it rejects every instance."));
   }
+  let malformedConditional = false;
+  for (const keyword of ["if", "then", "else"] as const) {
+    if (!Object.hasOwn(schema,keyword)) continue;
+    const value = schema[keyword];
+    if (typeof value !== "boolean" && !object(value)) {
+      malformedConditional = true;
+      issues.push(flag(ix,`${direction}_${keyword.toUpperCase()}_MALFORMED`,"medium",
+        `Declare ${keyword} as an object or boolean schema.`));
+    }
+  }
+  // Without if, then and else have no effect. Only literal false branches
+  // prove rejection without evaluating the condition or nested schemas.
+  if (!malformedConditional && Object.hasOwn(schema,"if") &&
+      ((schema.if === true && schema.then === false) ||
+       (schema.if === false && schema.else === false) ||
+       (schema.then === false && schema.else === false)))
+    issues.push(flag(ix,`${direction}_CONDITIONAL_CONTRADICTION`,"medium",
+      "Allow an instance through at least one reachable conditional branch."));
   return limited;
 }
 

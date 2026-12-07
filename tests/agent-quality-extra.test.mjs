@@ -622,6 +622,37 @@ test("P4.3 reviews literal boolean schema composition with bounded coverage",()=
   assert.equal(multipleTrue.truncated,true);
 });
 
+test("P4.3 reviews conditional schema declarations and impossible literal branches",()=>{
+  const tool={name:"inspect_input",description:"Inspect supplied values without modification.",
+    annotations:{readOnlyHint:true,destructiveHint:false}};
+  const base={type:"object"};
+  const review=(input_schema,output_schema)=>reviewMcpToolContracts(
+    McpContractAuditSchema.parse({tools:[{...tool,input_schema,output_schema}]}).tools);
+  for(const [constraint,code] of [
+    [{if:true,then:false},"CONDITIONAL_CONTRADICTION"],
+    [{if:false,else:false},"CONDITIONAL_CONTRADICTION"],
+    [{if:{required:["x"]},then:false,else:false},"CONDITIONAL_CONTRADICTION"],
+    [{if:"PRIVATE_CONDITIONAL_CANARY",then:false},"IF_MALFORMED"],
+    [{if:true,then:[]},"THEN_MALFORMED"],
+    [{else:null},"ELSE_MALFORMED"],
+  ]){
+    const schema={...base,...constraint};
+    for(const [input,output,direction] of [[schema,base,"INPUT"],[base,schema,"OUTPUT"]]){
+      const r=review(input,output);
+      assert.deepEqual(r.issues.map(x=>[x.tool_index,x.code,x.severity]),[[1,`${direction}_${code}`,"medium"]]);
+      assert.equal(r.truncated,false);
+      assert.equal(r.independently_verified,false);
+      assert.doesNotMatch(JSON.stringify(r),/PRIVATE_CONDITIONAL_CANARY/);
+    }
+  }
+  for(const constraint of [{then:false,else:false},{if:true,else:false},
+    {if:false,then:false},{if:{required:["x"]},then:false},{if:{required:["x"]},else:false},
+    {if:true,then:true,else:false},{if:false,then:false,else:true},{if:true},
+    {if:{not:true},then:false},{if:true,then:{not:true}}])
+    assert.equal(review({...base,...constraint},base).status,"NO_DETERMINISTIC_SIGNALS");
+  assert.deepEqual(review({...base,if:42,then:false,else:false},base).issues.map(x=>x.code),["INPUT_IF_MALFORMED"]);
+});
+
 test("P4.3 detects required properties whose boolean schema rejects every value",()=>{
   const tool={name:"inspect_input",description:"Inspect supplied values without modification.",
     annotations:{readOnlyHint:true,destructiveHint:false}};
