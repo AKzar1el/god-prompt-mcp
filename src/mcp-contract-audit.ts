@@ -62,6 +62,11 @@ function reviewRequired(schema: Record<string, unknown> | null, ix: number,
     // Skip nonempty pattern maps rather than evaluating caller-supplied regular expressions.
     const properties = object(schema.properties);
     const patterns = object(schema.patternProperties);
+    // A required property with a false schema is impossible even in an open object.
+    if (!malformed && schema.type === "object" && properties &&
+        [...names].some(key => Object.hasOwn(properties,key) && properties[key] === false)) issues.push(flag(ix,
+      `${direction}_REQUIRED_PROPERTY_FALSE_SCHEMA`,"medium",
+      "Allow a value for each required property or remove it from required; a false property schema rejects every value."));
     if (!malformed && schema.type === "object" && schema.additionalProperties === false &&
         (!Object.hasOwn(schema,"properties") || properties) &&
         (!Object.hasOwn(schema,"patternProperties") || (patterns && Object.keys(patterns).length === 0)) &&
