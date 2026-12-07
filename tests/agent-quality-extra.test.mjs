@@ -368,6 +368,50 @@ test("P4.3 detects malformed and contradictory object property bounds",()=>{
   assert.equal(beyond.truncated,true);
 });
 
+test("P4.3 detects impossible minimum size of closed objects",()=>{
+  const tool={name:"inspect_input",description:"Inspect supplied values without modification.",
+    annotations:{readOnlyHint:true,destructiveHint:false}};
+  const base={type:"object"};
+  const closed={...base,additionalProperties:false};
+  const review=(input_schema,output_schema)=>reviewMcpToolContracts(
+    McpContractAuditSchema.parse({tools:[{...tool,input_schema,output_schema}]}).tools);
+  for(const schema of [
+    {...closed,minProperties:1},
+    {...closed,minProperties:2,properties:{present:true}},
+    {...closed,minProperties:2,properties:{present:true,PRIVATE_CLOSED_SIZE_CANARY:false}},
+    {...closed,minProperties:1,properties:{constructor:false},patternProperties:{}},
+  ]){
+    for(const [input,output,direction] of [[schema,base,"INPUT"],[base,schema,"OUTPUT"]]){
+      const r=review(input,output);
+      assert.deepEqual(r.issues.map(x=>[x.tool_index,x.code,x.severity]),
+        [[1,`${direction}_MIN_PROPERTIES_EXCEEDS_ALLOWED_KEYS`,"medium"]]);
+      assert.equal(r.truncated,false);
+      assert.equal(r.independently_verified,false);
+      assert.doesNotMatch(JSON.stringify(r),/PRIVATE_CLOSED_SIZE_CANARY/);
+    }
+  }
+  for(const schema of [
+    {...closed,minProperties:0},
+    {...closed,minProperties:1,properties:{present:true,blocked:false}},
+    {...base,minProperties:2,properties:{}},
+    {...closed,minProperties:2,additionalProperties:true},
+    {...closed,minProperties:2,additionalProperties:{type:"string"}},
+    {...closed,minProperties:2,patternProperties:{"^prefix_":true}},
+  ]) assert.equal(review(schema,schema).status,"NO_DETERMINISTIC_SIGNALS");
+  assert.deepEqual(review({...closed,minProperties:2,properties:null},base).issues.map(x=>x.code),
+    ["INPUT_PROPERTIES_NOT_OBJECT"]);
+  assert.deepEqual(review({...closed,minProperties:2,patternProperties:null},base).issues.map(x=>x.code),
+    ["INPUT_PATTERN_PROPERTIES_NOT_OBJECT"]);
+  const properties=Object.fromEntries(Array.from({length:36},(_,i)=>[`field_${i}`,i!==35]));
+  const limited=review({...closed,minProperties:36,properties},base);
+  assert.deepEqual(limited.issues.map(x=>x.code),["INPUT_PROPERTY_REVIEW_LIMIT"]);
+  assert.equal(limited.truncated,true);
+  const impossible=review({...closed,minProperties:37,properties},base);
+  assert.deepEqual(impossible.issues.map(x=>x.code).sort(),
+    ["INPUT_MIN_PROPERTIES_EXCEEDS_ALLOWED_KEYS","INPUT_PROPERTY_REVIEW_LIMIT"]);
+  assert.equal(impossible.truncated,true);
+});
+
 test("P4.3 detects required properties whose boolean schema rejects every value",()=>{
   const tool={name:"inspect_input",description:"Inspect supplied values without modification.",
     annotations:{readOnlyHint:true,destructiveHint:false}};

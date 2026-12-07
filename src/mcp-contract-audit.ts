@@ -68,6 +68,18 @@ function reviewPropertyCounts(schema: Record<string, unknown> | null, ix: number
   if (schema.type === "object" && validPropertyCount(min) && validPropertyCount(max) && min > max)
     issues.push(flag(ix,`${direction}_PROPERTY_COUNT_CONTRADICTION`,"medium",
       "Ensure minProperties does not exceed maxProperties so an object can satisfy both bounds."));
+  if (schema.type === "object" && validPropertyCount(min) && schema.additionalProperties === false) {
+    const properties = object(schema.properties);
+    const patterns = object(schema.patternProperties);
+    if ((!Object.hasOwn(schema,"properties") || properties) &&
+        (!Object.hasOwn(schema,"patternProperties") || (patterns && Object.keys(patterns).length === 0))) {
+      const entries = Object.values(properties ?? {});
+      // Uninspected keys may be allowed; only subtract verified false schemas from the upper bound.
+      const upperBound = entries.length - entries.slice(0,35).filter(value => value === false).length;
+      if (min > upperBound) issues.push(flag(ix,`${direction}_MIN_PROPERTIES_EXCEEDS_ALLOWED_KEYS`,"medium",
+        "Allow enough property names to satisfy minProperties or lower the minimum for this closed object."));
+    }
+  }
 }
 
 function reviewRequired(schema: Record<string, unknown> | null, ix: number,
