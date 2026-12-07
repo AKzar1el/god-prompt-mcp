@@ -76,6 +76,28 @@ test("P4.3 checks nullable sensitive strings and rejects malformed length limits
   assert.equal(flagged({type:["integer","null"]}),false);
 });
 
+test("P4.3 detects empty and annotation-only sensitive schemas without resolving references",()=>{
+  const tool={name:"inspect_input",description:"Inspect supplied values without modification.",
+    annotations:{readOnlyHint:true,destructiveHint:false},output_schema:{type:"object"}};
+  const review=(property,key="targetPath")=>reviewMcpToolContracts(McpContractAuditSchema.parse({tools:[{
+    ...tool,input_schema:{type:"object",properties:{[key]:property}}
+  }]}).tools);
+  const canary="PRIVATE_ANNOTATION_CANARY";
+  for(const property of [{},{description:canary},{title:"Path",default:"safe",examples:["safe"],readOnly:true},
+    {$comment:canary,deprecated:true,writeOnly:false}]){
+    const r=review(property);
+    assert.deepEqual(r.issues.map(x=>x.code),["UNBOUNDED_SENSITIVE_ARGUMENT"]);
+    assert.equal(r.independently_verified,false);
+    assert.doesNotMatch(JSON.stringify(r),/PRIVATE_ANNOTATION_CANARY/);
+    assert.equal(review(property,"label").status,"NO_DETERMINISTIC_SIGNALS");
+  }
+  for(const property of [false,{maxLength:100},{const:"safe"},{enum:["safe"]},
+    {$ref:"#/$defs/path"},{allOf:[{type:"string",maxLength:100}]},{not:{type:"string"}},
+    {pattern:"^safe$"},{customKeyword:true},{type:"integer"}]){
+    assert.equal(review(property).status,"NO_DETERMINISTIC_SIGNALS");
+  }
+});
+
 test("P4.3 discloses incomplete property coverage instead of reporting a clean audit",()=>{
   const properties=Object.fromEntries(Array.from({length:35},(_,i)=>[`field_${i}`,{type:"string"}]));
   const tool={name:"inspect_input",description:"Read only inspection of supplied values.",
