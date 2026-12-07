@@ -64,6 +64,15 @@ function reviewRequired(schema: Record<string, unknown> | null, ix: number,
   return limited;
 }
 
+function reviewAdditionalProperties(schema: Record<string, unknown> | null, ix: number,
+  direction: "INPUT" | "OUTPUT", issues: ContractIssue[]): void {
+  if (!schema || !Object.hasOwn(schema,"additionalProperties")) return;
+  const value = schema.additionalProperties;
+  if (typeof value !== "boolean" && !object(value)) issues.push(flag(ix,
+    `${direction}_ADDITIONAL_PROPERTIES_MALFORMED`,"medium",
+    "Declare additionalProperties as a boolean or an object schema."));
+}
+
 export function reviewMcpToolContracts(tools: ContractTool[]) {
   const issues: ContractIssue[] = [];
   const seenNames = new Map<string, number>();
@@ -93,6 +102,7 @@ export function reviewMcpToolContracts(tools: ContractTool[]) {
       if (schema?.type !== "object") issues.push(flag(ix,"UNUSUAL_OUTPUT_SCHEMA","medium",
         "Check whether the declared structured result schema is a well-scoped object."));
       if (reviewRequired(schema,ix,"OUTPUT",issues)) schemaCoverageLimited = true;
+      reviewAdditionalProperties(schema,ix,"OUTPUT",issues);
       const properties = object(schema?.properties);
       if (schema && Object.hasOwn(schema,"properties") && !properties) issues.push(flag(ix,
         "OUTPUT_PROPERTIES_NOT_OBJECT","medium","Supply an object mapping result property names to schemas."));
@@ -112,6 +122,7 @@ export function reviewMcpToolContracts(tools: ContractTool[]) {
       if (schema?.type !== "object") issues.push(flag(ix,"UNUSUAL_INPUT_SCHEMA","medium",
         "Check whether the declared input schema is a well-scoped object."));
       if (reviewRequired(schema,ix,"INPUT",issues)) schemaCoverageLimited = true;
+      reviewAdditionalProperties(schema,ix,"INPUT",issues);
       const properties = object(schema?.properties);
       if (schema && Object.hasOwn(schema,"properties") && !properties) issues.push(flag(ix,
         "INPUT_PROPERTIES_NOT_OBJECT","medium","Supply an object mapping property names to schemas before reviewing argument constraints."));
