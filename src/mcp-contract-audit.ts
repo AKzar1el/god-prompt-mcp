@@ -298,6 +298,15 @@ function reviewLiteralConstraints(schema: Record<string, unknown> | null, ix: nu
   direction: "INPUT" | "OUTPUT", issues: ContractIssue[]): boolean {
   if (!schema) return false;
   let limited = false;
+  // A verified prefix of required names is sufficient to prove a literal cannot
+  // satisfy the schema. Do not infer success from that prefix or inspect nested values.
+  const required = Array.isArray(schema.required) ? schema.required.slice(0,35) : [];
+  const requiredNames = schema.type === "object" && required.every(name => typeof name === "string") &&
+    new Set(required).size === required.length ? required : [];
+  const satisfiesRequired = (value: unknown): boolean => {
+    const candidate = object(value);
+    return candidate !== null && requiredNames.every(name => Object.hasOwn(candidate,name));
+  };
   if (Object.hasOwn(schema,"enum")) {
     const values = schema.enum;
     if (!Array.isArray(values)) issues.push(flag(ix,`${direction}_ENUM_MALFORMED`,"medium",
@@ -312,11 +321,17 @@ function reviewLiteralConstraints(schema: Record<string, unknown> | null, ix: nu
           (schema.type === "object" && !inspected.some(value => object(value)))))
         issues.push(flag(ix,`${direction}_ENUM_CONTRADICTION`,"medium",
           "Supply at least one enum value compatible with the declared instance type."));
+      else if (!limited && requiredNames.length > 0 && !inspected.some(satisfiesRequired))
+        issues.push(flag(ix,`${direction}_ENUM_REQUIRED_CONTRADICTION`,"medium",
+          "Supply at least one enum object containing every required key or revise the required set."));
     }
   }
   if (schema.type === "object" && Object.hasOwn(schema,"const") && !object(schema.const))
     issues.push(flag(ix,`${direction}_CONST_TYPE_CONTRADICTION`,"medium",
       "Declare an object constant or revise the instance type; a non-object constant cannot satisfy an object schema."));
+  else if (requiredNames.length > 0 && Object.hasOwn(schema,"const") && !satisfiesRequired(schema.const))
+    issues.push(flag(ix,`${direction}_CONST_REQUIRED_CONTRADICTION`,"medium",
+      "Include every required key in the object constant or revise the required set."));
   return limited;
 }
 
