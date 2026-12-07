@@ -234,6 +234,48 @@ function reviewDependentSchemas(schema: Record<string, unknown> | null, ix: numb
   return limited;
 }
 
+function reviewComposition(schema: Record<string, unknown> | null, ix: number,
+  direction: "INPUT" | "OUTPUT", issues: ContractIssue[]): boolean {
+  if (!schema) return false;
+  let limited = false;
+  for (const keyword of ["allOf", "anyOf", "oneOf"] as const) {
+    if (!Object.hasOwn(schema,keyword)) continue;
+    const value = schema[keyword];
+    const code = `${direction}_${keyword.toUpperCase()}`;
+    if (!Array.isArray(value) || value.length === 0) {
+      issues.push(flag(ix,`${code}_MALFORMED`,"medium",
+        `Declare ${keyword} as a nonempty array of object or boolean schemas.`));
+      continue;
+    }
+    const inspected = value.slice(0,35);
+    const capped = value.length > inspected.length;
+    if (capped) {
+      limited = true;
+      issues.push(flag(ix,`${code}_REVIEW_LIMIT`,"low",
+        `Only the first 35 ${keyword} schemas were eligible for inspection.`));
+    }
+    if (inspected.some(entry => typeof entry !== "boolean" && !object(entry))) {
+      issues.push(flag(ix,`${code}_MALFORMED`,"medium",
+        `Declare ${keyword} as a nonempty array of object or boolean schemas.`));
+      continue;
+    }
+    // Literal boolean schemas provide proofs without evaluating nested schemas.
+    const allFalse = !capped && inspected.every(entry => entry === false);
+    const impossible = keyword === "allOf" ? inspected.includes(false) :
+      keyword === "anyOf" ? allFalse : allFalse || inspected.filter(entry => entry === true).length > 1;
+    if (impossible) issues.push(flag(ix,`${code}_CONTRADICTION`,"medium",
+      `Revise ${keyword} so at least one instance can satisfy its composition of boolean schemas.`));
+  }
+  if (Object.hasOwn(schema,"not")) {
+    const value = schema.not;
+    if (typeof value !== "boolean" && !object(value)) issues.push(flag(ix,
+      `${direction}_NOT_MALFORMED`,"medium","Declare not as an object or boolean schema."));
+    else if (value === true) issues.push(flag(ix,`${direction}_NOT_CONTRADICTION`,"medium",
+      "Remove or narrow the true negated schema; it rejects every instance."));
+  }
+  return limited;
+}
+
 function reviewPatternProperties(schema: Record<string, unknown> | null, ix: number,
   direction: "INPUT" | "OUTPUT", issues: ContractIssue[]): boolean {
   if (!schema || !Object.hasOwn(schema,"patternProperties")) return false;
@@ -289,6 +331,7 @@ export function reviewMcpToolContracts(tools: ContractTool[]) {
       const dependencies = reviewDependentRequired(schema,ix,"OUTPUT",issues);
       if (dependencies.limited) schemaCoverageLimited = true;
       if (reviewDependentSchemas(schema,ix,"OUTPUT",issues,dependencies.mandatoryNames)) schemaCoverageLimited = true;
+      if (reviewComposition(schema,ix,"OUTPUT",issues)) schemaCoverageLimited = true;
       if (reviewPatternProperties(schema,ix,"OUTPUT",issues)) schemaCoverageLimited = true;
       const properties = object(schema?.properties);
       if (schema && Object.hasOwn(schema,"properties") && !properties) issues.push(flag(ix,
@@ -315,6 +358,7 @@ export function reviewMcpToolContracts(tools: ContractTool[]) {
       const dependencies = reviewDependentRequired(schema,ix,"INPUT",issues);
       if (dependencies.limited) schemaCoverageLimited = true;
       if (reviewDependentSchemas(schema,ix,"INPUT",issues,dependencies.mandatoryNames)) schemaCoverageLimited = true;
+      if (reviewComposition(schema,ix,"INPUT",issues)) schemaCoverageLimited = true;
       if (reviewPatternProperties(schema,ix,"INPUT",issues)) schemaCoverageLimited = true;
       const properties = object(schema?.properties);
       if (schema && Object.hasOwn(schema,"properties") && !properties) issues.push(flag(ix,
@@ -357,7 +401,7 @@ export function reviewMcpToolContracts(tools: ContractTool[]) {
     truncated: schemaCoverageLimited || findingsLimited,
     reviewed_tools: tools.length,
     independently_verified: false,
-    warning: "Caller-supplied schemas were inspected without executing tools, validating server behavior or verifying annotations. These are heuristics, not vulnerabilities. Property patterns are not evaluated. A truncated result indicates limited property, required-entry or dependency coverage or omitted findings; capped findings prioritize higher severity.",
+    warning: "Caller-supplied schemas were inspected without executing tools, validating server behavior or verifying annotations. These are heuristics, not vulnerabilities. Property patterns and nested composition schemas are not evaluated. A truncated result indicates limited property, required-entry, dependency or composition coverage or omitted findings; capped findings prioritize higher severity.",
   };
 }
 

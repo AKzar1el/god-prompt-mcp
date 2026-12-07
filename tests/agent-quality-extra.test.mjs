@@ -582,6 +582,46 @@ test("P4.3 reviews dependentSchemas without evaluating nested schemas",()=>{
   assert.equal(early.truncated,true);
 });
 
+test("P4.3 reviews literal boolean schema composition with bounded coverage",()=>{
+  const tool={name:"inspect_input",description:"Inspect supplied values without modification.",
+    annotations:{readOnlyHint:true,destructiveHint:false}};
+  const base={type:"object"};
+  const review=(input_schema,output_schema)=>reviewMcpToolContracts(
+    McpContractAuditSchema.parse({tools:[{...tool,input_schema,output_schema}]}).tools);
+  for(const [constraint,code] of [
+    [{allOf:[true,false,{}]},"ALLOF_CONTRADICTION"],
+    [{anyOf:[false,false]},"ANYOF_CONTRADICTION"],
+    [{oneOf:[false]},"ONEOF_CONTRADICTION"],
+    [{oneOf:[true,{},true]},"ONEOF_CONTRADICTION"],
+    [{not:true},"NOT_CONTRADICTION"],
+    [{allOf:[]},"ALLOF_MALFORMED"],
+    [{anyOf:null},"ANYOF_MALFORMED"],
+    [{oneOf:["PRIVATE_COMPOSITION_CANARY"]},"ONEOF_MALFORMED"],
+    [{not:[]},"NOT_MALFORMED"],
+  ]){
+    const schema={...base,...constraint};
+    for(const [input,output,direction] of [[schema,base,"INPUT"],[base,schema,"OUTPUT"]]){
+      const r=review(input,output);
+      assert.deepEqual(r.issues.map(x=>[x.tool_index,x.code,x.severity]),[[1,`${direction}_${code}`,"medium"]]);
+      assert.equal(r.truncated,false);
+      assert.equal(r.independently_verified,false);
+      assert.doesNotMatch(JSON.stringify(r),/PRIVATE_COMPOSITION_CANARY/);
+    }
+  }
+  for(const constraint of [{allOf:[true,{}]},{anyOf:[false,{}]},{oneOf:[true,false]},
+    {oneOf:[true,{}]},{not:false},{not:{}},{allOf:[{not:true}]}])
+    assert.equal(review({...base,...constraint},base).status,"NO_DETERMINISTIC_SIGNALS");
+  const falsePrefix=Array(35).fill(false);
+  assert.deepEqual(review({...base,anyOf:[...falsePrefix,true]},base).issues.map(x=>x.code),["INPUT_ANYOF_REVIEW_LIMIT"]);
+  assert.deepEqual(review({...base,oneOf:[...falsePrefix,true]},base).issues.map(x=>x.code),["INPUT_ONEOF_REVIEW_LIMIT"]);
+  const capped=review(base,{...base,allOf:[false,...Array(35).fill(true)]});
+  assert.deepEqual(capped.issues.map(x=>x.code).sort(),["OUTPUT_ALLOF_CONTRADICTION","OUTPUT_ALLOF_REVIEW_LIMIT"]);
+  assert.equal(capped.truncated,true);
+  const multipleTrue=review({...base,oneOf:[true,true,...falsePrefix]},base);
+  assert.deepEqual(multipleTrue.issues.map(x=>x.code).sort(),["INPUT_ONEOF_CONTRADICTION","INPUT_ONEOF_REVIEW_LIMIT"]);
+  assert.equal(multipleTrue.truncated,true);
+});
+
 test("P4.3 detects required properties whose boolean schema rejects every value",()=>{
   const tool={name:"inspect_input",description:"Inspect supplied values without modification.",
     annotations:{readOnlyHint:true,destructiveHint:false}};
