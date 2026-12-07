@@ -412,6 +412,40 @@ test("P4.3 detects impossible minimum size of closed objects",()=>{
   assert.equal(impossible.truncated,true);
 });
 
+test("P4.3 detects malformed and impossible propertyNames constraints",()=>{
+  const tool={name:"inspect_input",description:"Inspect supplied values without modification.",
+    annotations:{readOnlyHint:true,destructiveHint:false}};
+  const base={type:"object"};
+  const review=(input_schema,output_schema)=>reviewMcpToolContracts(
+    McpContractAuditSchema.parse({tools:[{...tool,input_schema,output_schema}]}).tools);
+  for(const [schema,suffix] of [
+    ...[null,[],42,"PRIVATE_PROPERTY_NAMES_CANARY"].map(propertyNames=>
+      [{...base,propertyNames},"PROPERTY_NAMES_MALFORMED"]),
+    [{...base,propertyNames:false,minProperties:1},"PROPERTY_NAMES_CONTRADICTION"],
+    [{...base,propertyNames:false,required:["PRIVATE_PROPERTY_NAMES_CANARY"]},"PROPERTY_NAMES_CONTRADICTION"],
+    [{...base,propertyNames:false,minProperties:1,required:["x"]},"PROPERTY_NAMES_CONTRADICTION"],
+  ]){
+    for(const [input,output,direction] of [[schema,base,"INPUT"],[base,schema,"OUTPUT"]]){
+      const r=review(input,output);
+      assert.deepEqual(r.issues.map(x=>[x.tool_index,x.code,x.severity]),[[1,`${direction}_${suffix}`,"medium"]]);
+      assert.equal(r.truncated,false);
+      assert.equal(r.independently_verified,false);
+      assert.doesNotMatch(JSON.stringify(r),/PRIVATE_PROPERTY_NAMES_CANARY/);
+    }
+  }
+  for(const schema of [base,{...base,propertyNames:true,minProperties:1},
+    {...base,propertyNames:false,minProperties:0,required:[]},
+    {...base,propertyNames:{pattern:"["},required:["x"]}])
+    assert.equal(review(schema,schema).status,"NO_DETERMINISTIC_SIGNALS");
+  assert.deepEqual(review({...base,propertyNames:false,required:["x","x"]},base).issues.map(x=>x.code),
+    ["INPUT_REQUIRED_MALFORMED"]);
+  const required=Array.from({length:36},(_,i)=>`field_${i}`);
+  const limited=review(base,{...base,propertyNames:false,required});
+  assert.deepEqual(limited.issues.map(x=>x.code).sort(),
+    ["OUTPUT_PROPERTY_NAMES_CONTRADICTION","OUTPUT_REQUIRED_REVIEW_LIMIT"]);
+  assert.equal(limited.truncated,true);
+});
+
 test("P4.3 detects required properties whose boolean schema rejects every value",()=>{
   const tool={name:"inspect_input",description:"Inspect supplied values without modification.",
     annotations:{readOnlyHint:true,destructiveHint:false}};
