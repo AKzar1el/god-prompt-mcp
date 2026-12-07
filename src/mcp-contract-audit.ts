@@ -58,6 +58,16 @@ function reviewRequired(schema: Record<string, unknown> | null, ix: number,
       if (typeof entry !== "string" || names.has(entry)) { malformed = true; break; }
       names.add(entry);
     }
+    // A closed object cannot contain a required key absent from both local property maps.
+    // Skip nonempty pattern maps rather than evaluating caller-supplied regular expressions.
+    const properties = object(schema.properties);
+    const patterns = object(schema.patternProperties);
+    if (!malformed && schema.type === "object" && schema.additionalProperties === false &&
+        (!Object.hasOwn(schema,"properties") || properties) &&
+        (!Object.hasOwn(schema,"patternProperties") || (patterns && Object.keys(patterns).length === 0)) &&
+        [...names].some(key => !properties || !Object.hasOwn(properties,key))) issues.push(flag(ix,
+      `${direction}_REQUIRED_PROPERTY_DISALLOWED`,"medium",
+      "Declare required keys in the closed object's properties or allow them through an appropriate property schema."));
   }
   if (malformed) issues.push(flag(ix,`${direction}_REQUIRED_MALFORMED`,"medium",
     "Declare required properties as an array of unique strings."));

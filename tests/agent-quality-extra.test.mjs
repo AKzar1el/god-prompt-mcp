@@ -270,6 +270,45 @@ test("P4.3 detects malformed additionalProperties on input and output contracts"
     ["INPUT_ADDITIONAL_PROPERTIES_MALFORMED","OUTPUT_ADDITIONAL_PROPERTIES_MALFORMED"]);
 });
 
+test("P4.3 detects required keys forbidden by closed input and output schemas",()=>{
+  const tool={name:"inspect_input",description:"Inspect supplied values without modification.",
+    annotations:{readOnlyHint:true,destructiveHint:false}};
+  const base={type:"object"};
+  const closed={...base,additionalProperties:false};
+  const review=(input_schema,output_schema)=>reviewMcpToolContracts(
+    McpContractAuditSchema.parse({tools:[{...tool,input_schema,output_schema}]}).tools);
+  for(const schema of [
+    {...closed,required:["PRIVATE_CLOSED_REQUIRED_CANARY"]},
+    {...closed,properties:{present:true},required:["present","constructor"]},
+    {...closed,properties:{},patternProperties:{},required:["missing"]},
+  ]){
+    for(const [input,output,direction] of [[schema,base,"INPUT"],[base,schema,"OUTPUT"]]){
+      const r=review(input,output);
+      assert.deepEqual(r.issues.map(x=>[x.tool_index,x.code,x.severity]),
+        [[1,`${direction}_REQUIRED_PROPERTY_DISALLOWED`,"medium"]]);
+      assert.equal(r.truncated,false);
+      assert.equal(r.independently_verified,false);
+      assert.doesNotMatch(JSON.stringify(r),/PRIVATE_CLOSED_REQUIRED_CANARY/);
+    }
+  }
+  for(const schema of [
+    {...closed,required:[]},
+    {...closed,properties:{present:true},required:["present"]},
+    {...base,required:["missing"]},
+    {...closed,additionalProperties:true,required:["missing"]},
+    {...closed,additionalProperties:{type:"string"},required:["missing"]},
+    {...closed,patternProperties:{"^prefix_":{type:"string"}},required:["prefix_value"]},
+  ]) assert.equal(review(schema,schema).status,"NO_DETERMINISTIC_SIGNALS");
+  const names=Array.from({length:35},(_,i)=>`field_${i}`);
+  const limited={...closed,properties:Object.fromEntries(names.map(name=>[name,true])),required:[...names,"missing"]};
+  const r=review(limited,base);
+  assert.deepEqual(r.issues.map(x=>x.code),["INPUT_REQUIRED_REVIEW_LIMIT"]);
+  assert.equal(r.truncated,true);
+  const both=review({...closed,required:["missing"]},{...closed,required:["missing"]});
+  assert.deepEqual(both.issues.map(x=>x.code).sort(),
+    ["INPUT_REQUIRED_PROPERTY_DISALLOWED","OUTPUT_REQUIRED_PROPERTY_DISALLOWED"]);
+});
+
 test("P4.3 detects malformed output property schemas and discloses bounded coverage",()=>{
   const tool={name:"inspect_input",description:"Inspect supplied values without modification.",
     annotations:{readOnlyHint:true,destructiveHint:false},input_schema:{type:"object"}};
