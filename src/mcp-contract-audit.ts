@@ -307,6 +307,20 @@ function reviewLiteralConstraints(schema: Record<string, unknown> | null, ix: nu
     const candidate = object(value);
     return candidate !== null && requiredNames.every(name => Object.hasOwn(candidate,name));
   };
+  const min = schema.minProperties;
+  const max = schema.maxProperties;
+  const hasPropertyBounds = schema.type === "object" &&
+    (validPropertyCount(min) || validPropertyCount(max)) &&
+    !(validPropertyCount(min) && validPropertyCount(max) && min > max) &&
+    !(validPropertyCount(max) && requiredNames.length > max);
+  const satisfiesPropertyBounds = (value: unknown): boolean => {
+    const candidate = object(value);
+    if (!candidate || !satisfiesRequired(candidate)) return false;
+    // Count only own top-level keys; nested values and inherited names are irrelevant.
+    const count = Object.keys(candidate).length;
+    return (!validPropertyCount(min) || count >= min) &&
+      (!validPropertyCount(max) || count <= max);
+  };
   if (Object.hasOwn(schema,"enum")) {
     const values = schema.enum;
     if (!Array.isArray(values)) issues.push(flag(ix,`${direction}_ENUM_MALFORMED`,"medium",
@@ -324,6 +338,9 @@ function reviewLiteralConstraints(schema: Record<string, unknown> | null, ix: nu
       else if (!limited && requiredNames.length > 0 && !inspected.some(satisfiesRequired))
         issues.push(flag(ix,`${direction}_ENUM_REQUIRED_CONTRADICTION`,"medium",
           "Supply at least one enum object containing every required key or revise the required set."));
+      else if (!limited && hasPropertyBounds && !inspected.some(satisfiesPropertyBounds))
+        issues.push(flag(ix,`${direction}_ENUM_PROPERTY_COUNT_CONTRADICTION`,"medium",
+          "Supply at least one enum object satisfying both required keys and property-count bounds or revise the constraints."));
     }
   }
   if (schema.type === "object" && Object.hasOwn(schema,"const") && !object(schema.const))
@@ -332,6 +349,9 @@ function reviewLiteralConstraints(schema: Record<string, unknown> | null, ix: nu
   else if (requiredNames.length > 0 && Object.hasOwn(schema,"const") && !satisfiesRequired(schema.const))
     issues.push(flag(ix,`${direction}_CONST_REQUIRED_CONTRADICTION`,"medium",
       "Include every required key in the object constant or revise the required set."));
+  else if (hasPropertyBounds && Object.hasOwn(schema,"const") && !satisfiesPropertyBounds(schema.const))
+    issues.push(flag(ix,`${direction}_CONST_PROPERTY_COUNT_CONTRADICTION`,"medium",
+      "Supply an object constant satisfying minProperties and maxProperties or revise the bounds."));
   return limited;
 }
 
