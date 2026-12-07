@@ -726,6 +726,43 @@ test("P4.3 reviews pattern property schemas without evaluating or reflecting pat
   assert.equal(early.truncated,true);
 });
 
+test("P4.3 reviews top-level literal value constraints without leaking values",()=>{
+  const tool={name:"inspect_input",description:"Inspect supplied values without modification.",
+    annotations:{readOnlyHint:true,destructiveHint:false}};
+  const base={type:"object"};
+  const review=(input_schema,output_schema)=>reviewMcpToolContracts(
+    McpContractAuditSchema.parse({tools:[{...tool,input_schema,output_schema}]}).tools);
+  const secret="PRIVATE_LITERAL_CANARY";
+  for(const [constraint,suffix] of [
+    [{enum:null},"ENUM_MALFORMED"],[{enum:secret},"ENUM_MALFORMED"],
+    [{enum:[]},"ENUM_CONTRADICTION"],
+    [{enum:[null,[],false,42,secret]},"ENUM_CONTRADICTION"],
+    ...[null,[],false,42,secret].map(value=>[{const:value},"CONST_TYPE_CONTRADICTION"]),
+  ]){
+    const schema={...base,...constraint};
+    for(const [input,output,direction] of [[schema,base,"INPUT"],[base,schema,"OUTPUT"]]){
+      const r=review(input,output);
+      assert.deepEqual(r.issues.map(x=>[x.tool_index,x.code,x.severity]),[[1,`${direction}_${suffix}`,"medium"]]);
+      assert.equal(r.truncated,false);
+      assert.equal(r.independently_verified,false);
+      assert.doesNotMatch(JSON.stringify(r),/PRIVATE_LITERAL_CANARY/);
+    }
+  }
+  for(const schema of [base,{...base,enum:[{},null,secret]}, {...base,const:{key:secret}},
+    {...base,enum:[{key:secret}]}]){
+    assert.equal(review(schema,schema).status,"NO_DETERMINISTIC_SIGNALS");
+  }
+  const literals=Array.from({length:35},(_,i)=>i);
+  assert.deepEqual(review({...base,enum:literals},base).issues.map(x=>x.code),["INPUT_ENUM_CONTRADICTION"]);
+  for(const last of [35,{}]){
+    const r=review(base,{...base,enum:[...literals,last]});
+    assert.deepEqual(r.issues.map(x=>x.code),["OUTPUT_ENUM_REVIEW_LIMIT"]);
+    assert.equal(r.truncated,true);
+  }
+  const union=review({type:["object","string"],const:secret},base);
+  assert.deepEqual(union.issues.map(x=>x.code),["UNUSUAL_INPUT_SCHEMA"]);
+});
+
 test("P4.3 detects malformed output property schemas and discloses bounded coverage",()=>{
   const tool={name:"inspect_input",description:"Inspect supplied values without modification.",
     annotations:{readOnlyHint:true,destructiveHint:false},input_schema:{type:"object"}};
