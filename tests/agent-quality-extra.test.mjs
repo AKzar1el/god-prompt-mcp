@@ -243,6 +243,33 @@ test("P4.3 detects malformed output required declarations without echoing caller
   assert.equal(both.truncated,true);
 });
 
+test("P4.3 detects malformed additionalProperties on input and output contracts",()=>{
+  const tool={name:"inspect_input",description:"Inspect supplied values without modification.",
+    annotations:{readOnlyHint:true,destructiveHint:false}};
+  const review=(input_schema,output_schema)=>reviewMcpToolContracts(
+    McpContractAuditSchema.parse({tools:[{...tool,input_schema,output_schema}]}).tools);
+  const base={type:"object"};
+  for(const additionalProperties of [null,[],42,"PRIVATE_ADDITIONAL_PROPERTIES_CANARY"]){
+    const schema={...base,additionalProperties};
+    for(const [input,output,direction] of [[schema,base,"INPUT"],[base,schema,"OUTPUT"]]){
+      const r=review(input,output);
+      assert.deepEqual(r.issues.map(x=>[x.tool_index,x.code,x.severity]),
+        [[1,`${direction}_ADDITIONAL_PROPERTIES_MALFORMED`,"medium"]]);
+      assert.equal(r.independently_verified,false);
+      assert.equal(r.truncated,false);
+      assert.doesNotMatch(JSON.stringify(r),/PRIVATE_ADDITIONAL_PROPERTIES_CANARY/);
+    }
+  }
+  for(const schema of [base,...[true,false,{}, {type:"string"}].map(additionalProperties=>({...base,additionalProperties}))]){
+    const r=review(schema,schema);
+    assert.equal(r.status,"NO_DETERMINISTIC_SIGNALS");
+    assert.equal(r.truncated,false);
+  }
+  const both=review({...base,additionalProperties:null},{...base,additionalProperties:[]});
+  assert.deepEqual(both.issues.map(x=>x.code).sort(),
+    ["INPUT_ADDITIONAL_PROPERTIES_MALFORMED","OUTPUT_ADDITIONAL_PROPERTIES_MALFORMED"]);
+});
+
 test("P4.3 detects malformed output property schemas and discloses bounded coverage",()=>{
   const tool={name:"inspect_input",description:"Inspect supplied values without modification.",
     annotations:{readOnlyHint:true,destructiveHint:false},input_schema:{type:"object"}};
