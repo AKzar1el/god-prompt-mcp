@@ -41,6 +41,29 @@ function sensitiveArgumentName(name: string): boolean {
   return /(?:^|[_-])(?:command|script|code|url|shell|path)(?:$|[_-])/.test(normalizedName(name));
 }
 
+function reviewRequired(schema: Record<string, unknown> | null, ix: number,
+  direction: "INPUT" | "OUTPUT", issues: ContractIssue[]): boolean {
+  if (!schema || !Object.hasOwn(schema,"required")) return false;
+  const required = schema.required;
+  let malformed = !Array.isArray(required);
+  let limited = false;
+  if (Array.isArray(required)) {
+    if (required.length > 35) {
+      limited = true;
+      issues.push(flag(ix,`${direction}_REQUIRED_REVIEW_LIMIT`,"low",
+        "Only the first 35 required entries were eligible for inspection; review remaining entries separately."));
+    }
+    const names = new Set<string>();
+    for (const entry of required.slice(0,35)) {
+      if (typeof entry !== "string" || names.has(entry)) { malformed = true; break; }
+      names.add(entry);
+    }
+  }
+  if (malformed) issues.push(flag(ix,`${direction}_REQUIRED_MALFORMED`,"medium",
+    "Declare required properties as an array of unique strings."));
+  return limited;
+}
+
 export function reviewMcpToolContracts(tools: ContractTool[]) {
   const issues: ContractIssue[] = [];
   const seenNames = new Map<string, number>();
@@ -69,6 +92,7 @@ export function reviewMcpToolContracts(tools: ContractTool[]) {
       const schema = object(item.output_schema);
       if (schema?.type !== "object") issues.push(flag(ix,"UNUSUAL_OUTPUT_SCHEMA","medium",
         "Check whether the declared structured result schema is a well-scoped object."));
+      if (reviewRequired(schema,ix,"OUTPUT",issues)) schemaCoverageLimited = true;
       const properties = object(schema?.properties);
       if (schema && Object.hasOwn(schema,"properties") && !properties) issues.push(flag(ix,
         "OUTPUT_PROPERTIES_NOT_OBJECT","medium","Supply an object mapping result property names to schemas."));
@@ -87,24 +111,7 @@ export function reviewMcpToolContracts(tools: ContractTool[]) {
       const schema = object(item.input_schema);
       if (schema?.type !== "object") issues.push(flag(ix,"UNUSUAL_INPUT_SCHEMA","medium",
         "Check whether the declared input schema is a well-scoped object."));
-      if (schema && Object.hasOwn(schema,"required")) {
-        const required = schema.required;
-        let malformed = !Array.isArray(required);
-        if (Array.isArray(required)) {
-          if (required.length > 35) {
-            schemaCoverageLimited = true;
-            issues.push(flag(ix,"INPUT_REQUIRED_REVIEW_LIMIT","low",
-              "Only the first 35 required entries were eligible for inspection; review remaining entries separately."));
-          }
-          const names = new Set<string>();
-          for (const entry of required.slice(0,35)) {
-            if (typeof entry !== "string" || names.has(entry)) { malformed = true; break; }
-            names.add(entry);
-          }
-        }
-        if (malformed) issues.push(flag(ix,"INPUT_REQUIRED_MALFORMED","medium",
-          "Declare required properties as an array of unique strings."));
-      }
+      if (reviewRequired(schema,ix,"INPUT",issues)) schemaCoverageLimited = true;
       const properties = object(schema?.properties);
       if (schema && Object.hasOwn(schema,"properties") && !properties) issues.push(flag(ix,
         "INPUT_PROPERTIES_NOT_OBJECT","medium","Supply an object mapping property names to schemas before reviewing argument constraints."));
