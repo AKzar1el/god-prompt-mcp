@@ -154,20 +154,20 @@ function reviewPropertyNames(schema: Record<string, unknown> | null, ix: number,
 }
 
 function reviewDependentRequired(schema: Record<string, unknown> | null, ix: number,
-  direction: "INPUT" | "OUTPUT", issues: ContractIssue[]): boolean {
-  if (!schema || !Object.hasOwn(schema,"dependentRequired")) return false;
+  direction: "INPUT" | "OUTPUT", issues: ContractIssue[]): {limited: boolean; mandatoryNames: Set<string>} {
+  const required = Array.isArray(schema?.required) ? schema.required.slice(0,35) : [];
+  const validRequired = required.every(key => typeof key === "string") && new Set(required).size === required.length;
+  const requiredNames = new Set<string>(validRequired ? required : []);
+  if (!schema || !Object.hasOwn(schema,"dependentRequired")) return {limited:false, mandatoryNames:requiredNames};
   const dependencies = object(schema.dependentRequired);
   if (!dependencies) {
     issues.push(flag(ix,`${direction}_DEPENDENT_REQUIRED_NOT_OBJECT`,"medium",
       "Declare dependentRequired as an object mapping property names to arrays of unique strings."));
-    return false;
+    return {limited:false, mandatoryNames:requiredNames};
   }
   const entries = Object.entries(dependencies);
   let limited = entries.length > 35;
   let malformed = false;
-  const required = Array.isArray(schema.required) ? schema.required.slice(0,35) : [];
-  const validRequired = required.every(key => typeof key === "string") && new Set(required).size === required.length;
-  const requiredNames = new Set(validRequired ? required : []);
   const mandatoryNames = new Set(requiredNames);
   const inspectedDependencies = new Map<string,string[]>();
   for (const [trigger,value] of entries.slice(0,35)) {
@@ -206,6 +206,31 @@ function reviewDependentRequired(schema: Record<string, unknown> | null, ix: num
       issues.push(flag(ix,`${direction}_DEPENDENT_REQUIRED_PROPERTY_DISALLOWED`,"medium",
         "Declare mandatory dependent keys in the closed object's properties or revise the dependencies."));
   }
+  return {limited, mandatoryNames:malformed ? requiredNames : mandatoryNames};
+}
+
+function reviewDependentSchemas(schema: Record<string, unknown> | null, ix: number,
+  direction: "INPUT" | "OUTPUT", issues: ContractIssue[], mandatoryNames: Set<string>): boolean {
+  if (!schema || !Object.hasOwn(schema,"dependentSchemas")) return false;
+  const dependencies = object(schema.dependentSchemas);
+  if (!dependencies) {
+    issues.push(flag(ix,`${direction}_DEPENDENT_SCHEMAS_NOT_OBJECT`,"medium",
+      "Declare dependentSchemas as an object mapping property names to schemas."));
+    return false;
+  }
+  const entries = Object.entries(dependencies);
+  const limited = entries.length > 35;
+  const inspected = entries.slice(0,35);
+  if (limited) issues.push(flag(ix,`${direction}_DEPENDENT_SCHEMAS_REVIEW_LIMIT`,"low",
+    "Only the first 35 dependent schemas were eligible for inspection."));
+  if (inspected.some(([,value]) => typeof value !== "boolean" && !object(value)))
+    issues.push(flag(ix,`${direction}_DEPENDENT_SCHEMAS_SCHEMA_MALFORMED`,"medium",
+      "Supply an object or boolean schema for each dependentSchemas entry."));
+  // Only an unavoidable trigger with a literal false schema proves impossibility.
+  // Do not evaluate nested schemas or caller-supplied regular expressions.
+  if (schema.type === "object" && inspected.some(([name,value]) => value === false && mandatoryNames.has(name)))
+    issues.push(flag(ix,`${direction}_DEPENDENT_SCHEMAS_MANDATORY_FALSE_SCHEMA`,"medium",
+      "Allow an object when a mandatory property is present or remove the impossible dependency."));
   return limited;
 }
 
@@ -261,7 +286,9 @@ export function reviewMcpToolContracts(tools: ContractTool[]) {
       reviewPropertyCounts(schema,ix,"OUTPUT",issues);
       reviewAdditionalProperties(schema,ix,"OUTPUT",issues);
       reviewPropertyNames(schema,ix,"OUTPUT",issues);
-      if (reviewDependentRequired(schema,ix,"OUTPUT",issues)) schemaCoverageLimited = true;
+      const dependencies = reviewDependentRequired(schema,ix,"OUTPUT",issues);
+      if (dependencies.limited) schemaCoverageLimited = true;
+      if (reviewDependentSchemas(schema,ix,"OUTPUT",issues,dependencies.mandatoryNames)) schemaCoverageLimited = true;
       if (reviewPatternProperties(schema,ix,"OUTPUT",issues)) schemaCoverageLimited = true;
       const properties = object(schema?.properties);
       if (schema && Object.hasOwn(schema,"properties") && !properties) issues.push(flag(ix,
@@ -285,7 +312,9 @@ export function reviewMcpToolContracts(tools: ContractTool[]) {
       reviewPropertyCounts(schema,ix,"INPUT",issues);
       reviewAdditionalProperties(schema,ix,"INPUT",issues);
       reviewPropertyNames(schema,ix,"INPUT",issues);
-      if (reviewDependentRequired(schema,ix,"INPUT",issues)) schemaCoverageLimited = true;
+      const dependencies = reviewDependentRequired(schema,ix,"INPUT",issues);
+      if (dependencies.limited) schemaCoverageLimited = true;
+      if (reviewDependentSchemas(schema,ix,"INPUT",issues,dependencies.mandatoryNames)) schemaCoverageLimited = true;
       if (reviewPatternProperties(schema,ix,"INPUT",issues)) schemaCoverageLimited = true;
       const properties = object(schema?.properties);
       if (schema && Object.hasOwn(schema,"properties") && !properties) issues.push(flag(ix,

@@ -543,6 +543,45 @@ test("P4.3 detects mandatory dependent keys rejected by object property schemas"
     assert.equal(review(schema,schema).status,"NO_DETERMINISTIC_SIGNALS");
 });
 
+test("P4.3 reviews dependentSchemas without evaluating nested schemas",()=>{
+  const tool={name:"inspect_input",description:"Inspect supplied values without modification.",
+    annotations:{readOnlyHint:true,destructiveHint:false}};
+  const base={type:"object"};
+  const review=(input_schema,output_schema)=>reviewMcpToolContracts(
+    McpContractAuditSchema.parse({tools:[{...tool,input_schema,output_schema}]}).tools);
+  const key="PRIVATE_DEPENDENT_SCHEMA_CANARY";
+  for(const [schema,suffix] of [
+    ...[null,[],true,key].map(dependentSchemas=>[{...base,dependentSchemas},"NOT_OBJECT"]),
+    ...[null,[],42,key].map(value=>[{...base,dependentSchemas:{[key]:value}},"SCHEMA_MALFORMED"]),
+    [{...base,required:[key],dependentSchemas:{[key]:false}},"MANDATORY_FALSE_SCHEMA"],
+    [{...base,required:["root"],dependentRequired:{root:["middle"],middle:[key]},
+      dependentSchemas:{[key]:false}},"MANDATORY_FALSE_SCHEMA"],
+  ]){
+    for(const [input,output,direction] of [[schema,base,"INPUT"],[base,schema,"OUTPUT"]]){
+      const r=review(input,output);
+      assert.deepEqual(r.issues.map(x=>[x.code,x.severity]),[[`${direction}_DEPENDENT_SCHEMAS_${suffix}`,"medium"]]);
+      assert.equal(r.truncated,false);
+      assert.equal(r.independently_verified,false);
+      assert.doesNotMatch(JSON.stringify(r),new RegExp(key));
+    }
+  }
+  for(const schema of [base,{...base,dependentSchemas:{}},
+    {...base,dependentSchemas:{[key]:false}},
+    {...base,required:[key],dependentSchemas:{[key]:true}},
+    {...base,required:[key],dependentSchemas:{[key]:{patternProperties:{"[":false}}}},
+    {...base,dependentRequired:{optional:[key]},dependentSchemas:{[key]:false}}])
+    assert.equal(review(schema,schema).status,"NO_DETERMINISTIC_SIGNALS");
+  const names=Array.from({length:35},(_,i)=>`field_${i}`);
+  const schemas=Object.fromEntries(names.map(name=>[name,true]));
+  const late=review(base,{...base,required:[key],dependentSchemas:{...schemas,[key]:false}});
+  assert.deepEqual(late.issues.map(x=>x.code),["OUTPUT_DEPENDENT_SCHEMAS_REVIEW_LIMIT"]);
+  assert.equal(late.truncated,true);
+  const early=review({...base,required:[key],dependentSchemas:{[key]:false,...schemas}},base);
+  assert.deepEqual(early.issues.map(x=>x.code).sort(),
+    ["INPUT_DEPENDENT_SCHEMAS_MANDATORY_FALSE_SCHEMA","INPUT_DEPENDENT_SCHEMAS_REVIEW_LIMIT"]);
+  assert.equal(early.truncated,true);
+});
+
 test("P4.3 detects required properties whose boolean schema rejects every value",()=>{
   const tool={name:"inspect_input",description:"Inspect supplied values without modification.",
     annotations:{readOnlyHint:true,destructiveHint:false}};
