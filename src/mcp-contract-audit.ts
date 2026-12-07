@@ -294,6 +294,32 @@ function reviewComposition(schema: Record<string, unknown> | null, ix: number,
   return limited;
 }
 
+function reviewLiteralConstraints(schema: Record<string, unknown> | null, ix: number,
+  direction: "INPUT" | "OUTPUT", issues: ContractIssue[]): boolean {
+  if (!schema) return false;
+  let limited = false;
+  if (Object.hasOwn(schema,"enum")) {
+    const values = schema.enum;
+    if (!Array.isArray(values)) issues.push(flag(ix,`${direction}_ENUM_MALFORMED`,"medium",
+      "Declare enum as an array of allowed instance values."));
+    else {
+      const inspected = values.slice(0,35);
+      limited = values.length > inspected.length;
+      if (limited) issues.push(flag(ix,`${direction}_ENUM_REVIEW_LIMIT`,"low",
+        "Only the first 35 enum values were eligible for inspection."));
+      // An uninspected value may be an object; do not infer impossibility from a prefix.
+      if (!limited && (inspected.length === 0 ||
+          (schema.type === "object" && !inspected.some(value => object(value)))))
+        issues.push(flag(ix,`${direction}_ENUM_CONTRADICTION`,"medium",
+          "Supply at least one enum value compatible with the declared instance type."));
+    }
+  }
+  if (schema.type === "object" && Object.hasOwn(schema,"const") && !object(schema.const))
+    issues.push(flag(ix,`${direction}_CONST_TYPE_CONTRADICTION`,"medium",
+      "Declare an object constant or revise the instance type; a non-object constant cannot satisfy an object schema."));
+  return limited;
+}
+
 function reviewPatternProperties(schema: Record<string, unknown> | null, ix: number,
   direction: "INPUT" | "OUTPUT", issues: ContractIssue[]): boolean {
   if (!schema || !Object.hasOwn(schema,"patternProperties")) return false;
@@ -350,6 +376,7 @@ export function reviewMcpToolContracts(tools: ContractTool[]) {
       if (dependencies.limited) schemaCoverageLimited = true;
       if (reviewDependentSchemas(schema,ix,"OUTPUT",issues,dependencies.mandatoryNames)) schemaCoverageLimited = true;
       if (reviewComposition(schema,ix,"OUTPUT",issues)) schemaCoverageLimited = true;
+      if (reviewLiteralConstraints(schema,ix,"OUTPUT",issues)) schemaCoverageLimited = true;
       if (reviewPatternProperties(schema,ix,"OUTPUT",issues)) schemaCoverageLimited = true;
       const properties = object(schema?.properties);
       if (schema && Object.hasOwn(schema,"properties") && !properties) issues.push(flag(ix,
@@ -377,6 +404,7 @@ export function reviewMcpToolContracts(tools: ContractTool[]) {
       if (dependencies.limited) schemaCoverageLimited = true;
       if (reviewDependentSchemas(schema,ix,"INPUT",issues,dependencies.mandatoryNames)) schemaCoverageLimited = true;
       if (reviewComposition(schema,ix,"INPUT",issues)) schemaCoverageLimited = true;
+      if (reviewLiteralConstraints(schema,ix,"INPUT",issues)) schemaCoverageLimited = true;
       if (reviewPatternProperties(schema,ix,"INPUT",issues)) schemaCoverageLimited = true;
       const properties = object(schema?.properties);
       if (schema && Object.hasOwn(schema,"properties") && !properties) issues.push(flag(ix,
@@ -419,7 +447,7 @@ export function reviewMcpToolContracts(tools: ContractTool[]) {
     truncated: schemaCoverageLimited || findingsLimited,
     reviewed_tools: tools.length,
     independently_verified: false,
-    warning: "Caller-supplied schemas were inspected without executing tools, validating server behavior or verifying annotations. These are heuristics, not vulnerabilities. Property patterns and nested composition schemas are not evaluated. A truncated result indicates limited property, required-entry, dependency or composition coverage or omitted findings; capped findings prioritize higher severity.",
+    warning: "Caller-supplied schemas were inspected without executing tools, validating server behavior or verifying annotations. These are heuristics, not vulnerabilities. Property patterns and nested composition schemas are not evaluated. A truncated result indicates limited property, required-entry, dependency, composition or enum coverage or omitted findings; capped findings prioritize higher severity.",
   };
 }
 
