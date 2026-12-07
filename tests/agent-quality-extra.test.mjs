@@ -446,6 +446,50 @@ test("P4.3 detects malformed and impossible propertyNames constraints",()=>{
   assert.equal(limited.truncated,true);
 });
 
+test("P4.3 reviews dependentRequired declarations and mandatory dependency counts",()=>{
+  const tool={name:"inspect_input",description:"Inspect supplied values without modification.",
+    annotations:{readOnlyHint:true,destructiveHint:false}};
+  const base={type:"object"};
+  const review=(input_schema,output_schema)=>reviewMcpToolContracts(
+    McpContractAuditSchema.parse({tools:[{...tool,input_schema,output_schema}]}).tools);
+  const key="PRIVATE_DEPENDENCY_CANARY";
+  for(const [schema,suffix] of [
+    ...[null,[],true,key].map(dependentRequired=>[{...base,dependentRequired},"DEPENDENT_REQUIRED_NOT_OBJECT"]),
+    ...[null,{},key,[key,42],[key,key]].map(value=>
+      [{...base,dependentRequired:{[key]:value}},"DEPENDENT_REQUIRED_LIST_MALFORMED"]),
+    [{...base,required:[key,"other"],maxProperties:2,dependentRequired:{[key]:["extra"]}},
+      "DEPENDENT_REQUIRED_EXCEEDS_MAX_PROPERTIES"],
+    [{...base,required:["x","y"],maxProperties:3,dependentRequired:{x:["extra1"],y:["extra2"]}},
+      "DEPENDENT_REQUIRED_EXCEEDS_MAX_PROPERTIES"],
+  ]){
+    for(const [input,output,direction] of [[schema,base,"INPUT"],[base,schema,"OUTPUT"]]){
+      const r=review(input,output);
+      assert.deepEqual(r.issues.map(x=>[x.tool_index,x.code,x.severity]),[[1,`${direction}_${suffix}`,"medium"]]);
+      assert.equal(r.truncated,false);
+      assert.equal(r.independently_verified,false);
+      assert.doesNotMatch(JSON.stringify(r),new RegExp(key));
+    }
+  }
+  for(const schema of [base,{...base,dependentRequired:{}},
+    {...base,maxProperties:1,dependentRequired:{optional:["another"]}},
+    {...base,required:["x","y"],maxProperties:2,dependentRequired:{x:["x","y"],y:["x"]}},
+    {...base,required:["x"],maxProperties:1,dependentRequired:{x:[]}}])
+    assert.equal(review(schema,schema).status,"NO_DETERMINISTIC_SIGNALS");
+  const names=Array.from({length:35},(_,i)=>`field_${i}`);
+  const dependencies=Object.fromEntries(names.map(name=>[name,[]]));
+  assert.equal(review({...base,dependentRequired:dependencies},base).truncated,false);
+  for(const dependentRequired of [{...dependencies,late:null},{x:[...names,42]}]){
+    const r=review(base,{...base,dependentRequired});
+    assert.deepEqual(r.issues.map(x=>x.code),["OUTPUT_DEPENDENT_REQUIRED_REVIEW_LIMIT"]);
+    assert.equal(r.truncated,true);
+  }
+  const impossible=review({...base,required:["x"],maxProperties:35,
+    dependentRequired:{x:[...names,"late"]}},base);
+  assert.deepEqual(impossible.issues.map(x=>x.code).sort(),
+    ["INPUT_DEPENDENT_REQUIRED_EXCEEDS_MAX_PROPERTIES","INPUT_DEPENDENT_REQUIRED_REVIEW_LIMIT"]);
+  assert.equal(impossible.truncated,true);
+});
+
 test("P4.3 detects required properties whose boolean schema rejects every value",()=>{
   const tool={name:"inspect_input",description:"Inspect supplied values without modification.",
     annotations:{readOnlyHint:true,destructiveHint:false}};

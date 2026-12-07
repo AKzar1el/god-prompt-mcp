@@ -153,6 +153,43 @@ function reviewPropertyNames(schema: Record<string, unknown> | null, ix: number,
       "Allow property names or remove requirements for a nonempty object; a false propertyNames schema rejects every name."));
 }
 
+function reviewDependentRequired(schema: Record<string, unknown> | null, ix: number,
+  direction: "INPUT" | "OUTPUT", issues: ContractIssue[]): boolean {
+  if (!schema || !Object.hasOwn(schema,"dependentRequired")) return false;
+  const dependencies = object(schema.dependentRequired);
+  if (!dependencies) {
+    issues.push(flag(ix,`${direction}_DEPENDENT_REQUIRED_NOT_OBJECT`,"medium",
+      "Declare dependentRequired as an object mapping property names to arrays of unique strings."));
+    return false;
+  }
+  const entries = Object.entries(dependencies);
+  let limited = entries.length > 35;
+  let malformed = false;
+  const required = Array.isArray(schema.required) ? schema.required.slice(0,35) : [];
+  const validRequired = required.every(key => typeof key === "string") && new Set(required).size === required.length;
+  const requiredNames = new Set(validRequired ? required : []);
+  const mandatoryNames = new Set(requiredNames);
+  for (const [trigger,value] of entries.slice(0,35)) {
+    if (!Array.isArray(value)) { malformed = true; continue; }
+    if (value.length > 35) limited = true;
+    const names = value.slice(0,35);
+    if (!names.every(key => typeof key === "string") || new Set(names).size !== names.length) {
+      malformed = true; continue;
+    }
+    // Only unconditional triggers contribute to this lower bound; optional and transitive triggers are not evaluated.
+    if (requiredNames.has(trigger)) for (const name of names) mandatoryNames.add(name);
+  }
+  if (limited) issues.push(flag(ix,`${direction}_DEPENDENT_REQUIRED_REVIEW_LIMIT`,"low",
+    "Only the first 35 dependency lists and first 35 entries per list were eligible for inspection."));
+  if (malformed) issues.push(flag(ix,`${direction}_DEPENDENT_REQUIRED_LIST_MALFORMED`,"medium",
+    "Declare each dependentRequired value as an array of unique strings."));
+  if (!malformed && schema.type === "object" && validPropertyCount(schema.maxProperties) &&
+      requiredNames.size <= schema.maxProperties && mandatoryNames.size > schema.maxProperties)
+    issues.push(flag(ix,`${direction}_DEPENDENT_REQUIRED_EXCEEDS_MAX_PROPERTIES`,"medium",
+      "Allow enough properties to contain mandatory keys and their direct dependencies or revise the dependencies."));
+  return limited;
+}
+
 function reviewPatternProperties(schema: Record<string, unknown> | null, ix: number,
   direction: "INPUT" | "OUTPUT", issues: ContractIssue[]): boolean {
   if (!schema || !Object.hasOwn(schema,"patternProperties")) return false;
@@ -205,6 +242,7 @@ export function reviewMcpToolContracts(tools: ContractTool[]) {
       reviewPropertyCounts(schema,ix,"OUTPUT",issues);
       reviewAdditionalProperties(schema,ix,"OUTPUT",issues);
       reviewPropertyNames(schema,ix,"OUTPUT",issues);
+      if (reviewDependentRequired(schema,ix,"OUTPUT",issues)) schemaCoverageLimited = true;
       if (reviewPatternProperties(schema,ix,"OUTPUT",issues)) schemaCoverageLimited = true;
       const properties = object(schema?.properties);
       if (schema && Object.hasOwn(schema,"properties") && !properties) issues.push(flag(ix,
@@ -228,6 +266,7 @@ export function reviewMcpToolContracts(tools: ContractTool[]) {
       reviewPropertyCounts(schema,ix,"INPUT",issues);
       reviewAdditionalProperties(schema,ix,"INPUT",issues);
       reviewPropertyNames(schema,ix,"INPUT",issues);
+      if (reviewDependentRequired(schema,ix,"INPUT",issues)) schemaCoverageLimited = true;
       if (reviewPatternProperties(schema,ix,"INPUT",issues)) schemaCoverageLimited = true;
       const properties = object(schema?.properties);
       if (schema && Object.hasOwn(schema,"properties") && !properties) issues.push(flag(ix,
@@ -270,7 +309,7 @@ export function reviewMcpToolContracts(tools: ContractTool[]) {
     truncated: schemaCoverageLimited || findingsLimited,
     reviewed_tools: tools.length,
     independently_verified: false,
-    warning: "Caller-supplied schemas were inspected without executing tools, validating server behavior or verifying annotations. These are heuristics, not vulnerabilities. Property patterns are not evaluated. A truncated result indicates limited property or required-entry coverage or omitted findings; capped findings prioritize higher severity.",
+    warning: "Caller-supplied schemas were inspected without executing tools, validating server behavior or verifying annotations. These are heuristics, not vulnerabilities. Property patterns are not evaluated. A truncated result indicates limited property, required-entry or dependency coverage or omitted findings; capped findings prioritize higher severity.",
   };
 }
 
