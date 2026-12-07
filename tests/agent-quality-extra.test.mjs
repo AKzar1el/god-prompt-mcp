@@ -803,6 +803,45 @@ test("P4.3 detects literal objects that cannot satisfy required keys",()=>{
   assert.equal(partial.truncated,true);
 });
 
+test("P4.3 detects literal objects that cannot satisfy property-count bounds",()=>{
+  const tool={name:"inspect_input",description:"Inspect supplied values without modification.",
+    annotations:{readOnlyHint:true,destructiveHint:false}};
+  const base={type:"object"};
+  const review=(input_schema,output_schema)=>reviewMcpToolContracts(
+    McpContractAuditSchema.parse({tools:[{...tool,input_schema,output_schema}]}).tools);
+  const key="PRIVATE_CARDINALITY_LITERAL_CANARY";
+  for(const [constraint,suffix] of [
+    [{minProperties:1,const:{}},"CONST_PROPERTY_COUNT_CONTRADICTION"],
+    [{maxProperties:0,const:{[key]:1}},"CONST_PROPERTY_COUNT_CONTRADICTION"],
+    [{minProperties:1,maxProperties:1,enum:[null,{}, {a:1,b:2}]},"ENUM_PROPERTY_COUNT_CONTRADICTION"],
+    [{required:[key],minProperties:2,enum:[{[key]:1},{a:1,b:2}]},"ENUM_PROPERTY_COUNT_CONTRADICTION"],
+  ]){
+    const schema={...base,...constraint};
+    for(const [input,output,direction] of [[schema,base,"INPUT"],[base,schema,"OUTPUT"]]){
+      const r=review(input,output);
+      assert.deepEqual(r.issues.map(x=>[x.code,x.severity]),[[`${direction}_${suffix}`,"medium"]]);
+      assert.equal(r.truncated,false);
+      assert.equal(r.independently_verified,false);
+      assert.doesNotMatch(JSON.stringify(r),/PRIVATE_CARDINALITY_LITERAL_CANARY/);
+    }
+  }
+  for(const schema of [
+    {...base,minProperties:0,maxProperties:0,const:{}},
+    {...base,minProperties:1,maxProperties:1,const:{[key]:null}},
+    {...base,required:[key],minProperties:2,enum:[{}, {[key]:1,other:2}]},
+    {...base,maxProperties:1,const:{nested:{a:1,b:2}}},
+  ]) assert.equal(review(schema,schema).status,"NO_DETERMINISTIC_SIGNALS");
+  assert.deepEqual(review({...base,minProperties:2,maxProperties:1,const:{}},base).issues.map(x=>x.code),
+    ["INPUT_PROPERTY_COUNT_CONTRADICTION"]);
+  assert.deepEqual(review({...base,minProperties:-1,const:{}},base).issues.map(x=>x.code),
+    ["INPUT_PROPERTY_COUNT_MALFORMED"]);
+  assert.deepEqual(review({type:["object","null"],minProperties:1,enum:[null,{}]},base).issues.map(x=>x.code),
+    ["UNUSUAL_INPUT_SCHEMA"]);
+  const capped=review(base,{...base,minProperties:1,enum:[...Array.from({length:35},()=>({})),{[key]:1}]});
+  assert.deepEqual(capped.issues.map(x=>x.code),["OUTPUT_ENUM_REVIEW_LIMIT"]);
+  assert.equal(capped.truncated,true);
+});
+
 test("P4.3 detects malformed output property schemas and discloses bounded coverage",()=>{
   const tool={name:"inspect_input",description:"Inspect supplied values without modification.",
     annotations:{readOnlyHint:true,destructiveHint:false},input_schema:{type:"object"}};
