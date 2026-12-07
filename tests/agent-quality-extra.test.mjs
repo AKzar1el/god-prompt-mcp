@@ -309,6 +309,41 @@ test("P4.3 detects required keys forbidden by closed input and output schemas",(
     ["INPUT_REQUIRED_PROPERTY_DISALLOWED","OUTPUT_REQUIRED_PROPERTY_DISALLOWED"]);
 });
 
+test("P4.3 detects required properties whose boolean schema rejects every value",()=>{
+  const tool={name:"inspect_input",description:"Inspect supplied values without modification.",
+    annotations:{readOnlyHint:true,destructiveHint:false}};
+  const base={type:"object"};
+  const review=(input_schema,output_schema)=>reviewMcpToolContracts(
+    McpContractAuditSchema.parse({tools:[{...tool,input_schema,output_schema}]}).tools);
+  const key="PRIVATE_FALSE_REQUIRED_CANARY";
+  const forbidden={...base,properties:{[key]:false},required:[key]};
+  for(const schema of [forbidden,{...forbidden,additionalProperties:false},
+    {...forbidden,patternProperties:{".*":true}},
+    {...base,properties:{constructor:false},required:["constructor"]}]){
+    for(const [input,output,direction] of [[schema,base,"INPUT"],[base,schema,"OUTPUT"]]){
+      const r=review(input,output);
+      assert.deepEqual(r.issues.map(x=>[x.tool_index,x.code,x.severity]),
+        [[1,`${direction}_REQUIRED_PROPERTY_FALSE_SCHEMA`,"medium"]]);
+      assert.equal(r.truncated,false);
+      assert.equal(r.independently_verified,false);
+      assert.doesNotMatch(JSON.stringify(r),/PRIVATE_FALSE_REQUIRED_CANARY/);
+    }
+  }
+  for(const schema of [{...forbidden,required:[]},{...forbidden,properties:{[key]:true}},
+    {...base,required:["constructor"]},{...base,properties:{[key]:false}}])
+    assert.equal(review(schema,schema).status,"NO_DETERMINISTIC_SIGNALS");
+  const names=Array.from({length:35},(_,i)=>`field_${i}`);
+  const late=review({...forbidden,required:[...names,key]},base);
+  assert.deepEqual(late.issues.map(x=>x.code),["INPUT_REQUIRED_REVIEW_LIMIT"]);
+  assert.equal(late.truncated,true);
+  const early=review({...forbidden,required:[key,...names]},base);
+  assert.deepEqual(early.issues.map(x=>x.code).sort(),
+    ["INPUT_REQUIRED_PROPERTY_FALSE_SCHEMA","INPUT_REQUIRED_REVIEW_LIMIT"]);
+  assert.equal(early.truncated,true);
+  assert.deepEqual(review(forbidden,forbidden).issues.map(x=>x.code).sort(),
+    ["INPUT_REQUIRED_PROPERTY_FALSE_SCHEMA","OUTPUT_REQUIRED_PROPERTY_FALSE_SCHEMA"]);
+});
+
 test("P4.3 detects malformed output property schemas and discloses bounded coverage",()=>{
   const tool={name:"inspect_input",description:"Inspect supplied values without modification.",
     annotations:{readOnlyHint:true,destructiveHint:false},input_schema:{type:"object"}};
