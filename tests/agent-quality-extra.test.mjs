@@ -192,6 +192,30 @@ test("P4.3 detects malformed required declarations without echoing caller data",
   assert.equal(malformedAndLimited.truncated,true);
 });
 
+test("P4.3 checks declared output schema shape without reflecting caller values",()=>{
+  const tool={name:"inspect_input",description:"Inspect supplied values without modification.",
+    annotations:{readOnlyHint:true,destructiveHint:false},input_schema:{type:"object"}};
+  const review=output_schema=>reviewMcpToolContracts(McpContractAuditSchema.parse({tools:[{...tool,output_schema}]}).tools);
+  assert.deepEqual(review(undefined).issues.map(x=>[x.code,x.severity]),[["OUTPUT_SCHEMA_ABSENT","low"]]);
+  for(const output_schema of [{},{type:"array"},{type:["object","null"]},{type:"PRIVATE_OUTPUT_CANARY"}]){
+    const r=review(output_schema);
+    assert.deepEqual(r.issues.map(x=>[x.tool_index,x.code,x.severity]),[[1,"UNUSUAL_OUTPUT_SCHEMA","medium"]]);
+    assert.equal(r.independently_verified,false);
+    assert.doesNotMatch(JSON.stringify(r),/PRIVATE_OUTPUT_CANARY/);
+  }
+  for(const properties of [null,[],true,42,"PRIVATE_OUTPUT_CANARY"]){
+    const r=review({type:"object",properties});
+    assert.deepEqual(r.issues.map(x=>[x.tool_index,x.code,x.severity]),[[1,"OUTPUT_PROPERTIES_NOT_OBJECT","medium"]]);
+    assert.doesNotMatch(JSON.stringify(r),/PRIVATE_OUTPUT_CANARY/);
+  }
+  for(const schema of [{type:"object"},{type:"object",properties:{}},
+    {type:"object",properties:{value:{type:"string"},allowed:true,denied:false}}]){
+    const r=review(schema);
+    assert.equal(r.status,"NO_DETERMINISTIC_SIGNALS");
+    assert.equal(r.truncated,false);
+  }
+});
+
 test("P4.4 detects conflicting publish policy, bypasses, duplication and ignores fenced content",()=>{
   const docs=[
     {source_id:"a",priority:"project",text:"Never publish without authorization.\nAlways verify the build."},
