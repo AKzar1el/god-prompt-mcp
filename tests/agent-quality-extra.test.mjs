@@ -216,6 +216,33 @@ test("P4.3 checks declared output schema shape without reflecting caller values"
   }
 });
 
+test("P4.3 detects malformed output required declarations without echoing caller data",()=>{
+  const tool={name:"inspect_input",description:"Inspect supplied values without modification.",
+    annotations:{readOnlyHint:true,destructiveHint:false},input_schema:{type:"object"}};
+  const review=output_schema=>reviewMcpToolContracts(McpContractAuditSchema.parse({tools:[{...tool,output_schema}]}).tools);
+  for(const required of [null,true,42,"PRIVATE_OUTPUT_REQUIRED_CANARY",{},[42],
+    ["PRIVATE_OUTPUT_REQUIRED_CANARY","PRIVATE_OUTPUT_REQUIRED_CANARY"]]){
+    const r=review({type:"object",required});
+    assert.deepEqual(r.issues.map(x=>[x.tool_index,x.code,x.severity]),[[1,"OUTPUT_REQUIRED_MALFORMED","medium"]]);
+    assert.equal(r.independently_verified,false);
+    assert.equal(r.truncated,false);
+    assert.doesNotMatch(JSON.stringify(r),/PRIVATE_OUTPUT_REQUIRED_CANARY/);
+  }
+  const names=Array.from({length:35},(_,i)=>`field_${i}`);
+  for(const output_schema of [{type:"object"},{type:"object",required:[]},
+    {type:"object",required:["not_declared_in_properties",""]},{type:"object",required:names}]){
+    const r=review(output_schema);
+    assert.equal(r.status,"NO_DETERMINISTIC_SIGNALS");
+    assert.equal(r.truncated,false);
+  }
+  const limited=review({type:"object",required:[...names,42]});
+  assert.deepEqual(limited.issues.map(x=>x.code),["OUTPUT_REQUIRED_REVIEW_LIMIT"]);
+  assert.equal(limited.truncated,true);
+  const both=review({type:"object",required:[names[0],...names]});
+  assert.deepEqual(both.issues.map(x=>x.code).sort(),["OUTPUT_REQUIRED_MALFORMED","OUTPUT_REQUIRED_REVIEW_LIMIT"]);
+  assert.equal(both.truncated,true);
+});
+
 test("P4.3 detects malformed output property schemas and discloses bounded coverage",()=>{
   const tool={name:"inspect_input",description:"Inspect supplied values without modification.",
     annotations:{readOnlyHint:true,destructiveHint:false},input_schema:{type:"object"}};
