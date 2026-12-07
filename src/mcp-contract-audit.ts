@@ -169,6 +169,7 @@ function reviewDependentRequired(schema: Record<string, unknown> | null, ix: num
   const validRequired = required.every(key => typeof key === "string") && new Set(required).size === required.length;
   const requiredNames = new Set(validRequired ? required : []);
   const mandatoryNames = new Set(requiredNames);
+  const inspectedDependencies = new Map<string,string[]>();
   for (const [trigger,value] of entries.slice(0,35)) {
     if (!Array.isArray(value)) { malformed = true; continue; }
     if (value.length > 35) limited = true;
@@ -176,9 +177,12 @@ function reviewDependentRequired(schema: Record<string, unknown> | null, ix: num
     if (!names.every(key => typeof key === "string") || new Set(names).size !== names.length) {
       malformed = true; continue;
     }
-    // Only unconditional triggers contribute to this lower bound; optional and transitive triggers are not evaluated.
-    if (requiredNames.has(trigger)) for (const name of names) mandatoryNames.add(name);
+    inspectedDependencies.set(trigger,names);
   }
+  // Expand only from mandatory names. Set iteration visits newly added names once,
+  // so cycles terminate and uninspected edges cannot inflate the lower bound.
+  for (const trigger of mandatoryNames)
+    for (const name of inspectedDependencies.get(trigger) ?? []) mandatoryNames.add(name);
   if (limited) issues.push(flag(ix,`${direction}_DEPENDENT_REQUIRED_REVIEW_LIMIT`,"low",
     "Only the first 35 dependency lists and first 35 entries per list were eligible for inspection."));
   if (malformed) issues.push(flag(ix,`${direction}_DEPENDENT_REQUIRED_LIST_MALFORMED`,"medium",
@@ -186,7 +190,7 @@ function reviewDependentRequired(schema: Record<string, unknown> | null, ix: num
   if (!malformed && schema.type === "object" && validPropertyCount(schema.maxProperties) &&
       requiredNames.size <= schema.maxProperties && mandatoryNames.size > schema.maxProperties)
     issues.push(flag(ix,`${direction}_DEPENDENT_REQUIRED_EXCEEDS_MAX_PROPERTIES`,"medium",
-      "Allow enough properties to contain mandatory keys and their direct dependencies or revise the dependencies."));
+      "Allow enough properties to contain mandatory keys and their inspected transitive dependencies or revise the dependencies."));
   return limited;
 }
 

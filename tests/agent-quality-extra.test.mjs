@@ -490,6 +490,33 @@ test("P4.3 reviews dependentRequired declarations and mandatory dependency count
   assert.equal(impossible.truncated,true);
 });
 
+test("P4.3 follows mandatory transitive dependencies without activating optional cycles",()=>{
+  const tool={name:"inspect_input",description:"Inspect supplied values without modification.",
+    annotations:{readOnlyHint:true,destructiveHint:false}};
+  const base={type:"object"};
+  const review=(input_schema,output_schema)=>reviewMcpToolContracts(
+    McpContractAuditSchema.parse({tools:[{...tool,input_schema,output_schema}]}).tools);
+  const chain={type:"object",required:["root"],maxProperties:2,
+    dependentRequired:{middle:["PRIVATE_TRANSITIVE_CANARY"],root:["middle"],
+      PRIVATE_TRANSITIVE_CANARY:["root"],optional:["unused"],unused:["optional"]}};
+  for(const [input,output,direction] of [[chain,base,"INPUT"],[base,chain,"OUTPUT"]]){
+    const r=review(input,output);
+    assert.deepEqual(r.issues.map(x=>x.code),[`${direction}_DEPENDENT_REQUIRED_EXCEEDS_MAX_PROPERTIES`]);
+    assert.equal(r.truncated,false);
+    assert.doesNotMatch(JSON.stringify(r),/PRIVATE_TRANSITIVE_CANARY/);
+  }
+  const possible={...chain,maxProperties:3};
+  assert.equal(review(possible,possible).status,"NO_DETERMINISTIC_SIGNALS");
+  const optional={...chain,required:[],maxProperties:0};
+  assert.equal(review(optional,optional).status,"NO_DETERMINISTIC_SIGNALS");
+  const bounded={...chain,dependentRequired:{...chain.dependentRequired,
+    ...Object.fromEntries(Array.from({length:31},(_,i)=>[`unused_${i}`,[]]))}};
+  const r=review(bounded,base);
+  assert.deepEqual(r.issues.map(x=>x.code).sort(),
+    ["INPUT_DEPENDENT_REQUIRED_EXCEEDS_MAX_PROPERTIES","INPUT_DEPENDENT_REQUIRED_REVIEW_LIMIT"]);
+  assert.equal(r.truncated,true);
+});
+
 test("P4.3 detects required properties whose boolean schema rejects every value",()=>{
   const tool={name:"inspect_input",description:"Inspect supplied values without modification.",
     annotations:{readOnlyHint:true,destructiveHint:false}};
