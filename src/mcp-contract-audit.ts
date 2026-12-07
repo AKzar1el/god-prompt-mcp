@@ -134,6 +134,25 @@ function reviewAdditionalProperties(schema: Record<string, unknown> | null, ix: 
     "Declare additionalProperties as a boolean or an object schema."));
 }
 
+function reviewPropertyNames(schema: Record<string, unknown> | null, ix: number,
+  direction: "INPUT" | "OUTPUT", issues: ContractIssue[]): void {
+  if (!schema || !Object.hasOwn(schema,"propertyNames")) return;
+  const value = schema.propertyNames;
+  if (typeof value !== "boolean" && !object(value)) {
+    issues.push(flag(ix,`${direction}_PROPERTY_NAMES_MALFORMED`,"medium",
+      "Declare propertyNames as a boolean or an object schema."));
+    return;
+  }
+  if (schema.type !== "object" || value !== false) return;
+  // A false name schema permits only the empty object, without evaluating patterns.
+  const required = Array.isArray(schema.required) ? schema.required.slice(0,35) : [];
+  const hasRequired = required.length > 0 && required.every(key => typeof key === "string") &&
+    new Set(required).size === required.length;
+  if (hasRequired || (validPropertyCount(schema.minProperties) && schema.minProperties > 0))
+    issues.push(flag(ix,`${direction}_PROPERTY_NAMES_CONTRADICTION`,"medium",
+      "Allow property names or remove requirements for a nonempty object; a false propertyNames schema rejects every name."));
+}
+
 function reviewPatternProperties(schema: Record<string, unknown> | null, ix: number,
   direction: "INPUT" | "OUTPUT", issues: ContractIssue[]): boolean {
   if (!schema || !Object.hasOwn(schema,"patternProperties")) return false;
@@ -185,6 +204,7 @@ export function reviewMcpToolContracts(tools: ContractTool[]) {
       if (reviewRequired(schema,ix,"OUTPUT",issues)) schemaCoverageLimited = true;
       reviewPropertyCounts(schema,ix,"OUTPUT",issues);
       reviewAdditionalProperties(schema,ix,"OUTPUT",issues);
+      reviewPropertyNames(schema,ix,"OUTPUT",issues);
       if (reviewPatternProperties(schema,ix,"OUTPUT",issues)) schemaCoverageLimited = true;
       const properties = object(schema?.properties);
       if (schema && Object.hasOwn(schema,"properties") && !properties) issues.push(flag(ix,
@@ -207,6 +227,7 @@ export function reviewMcpToolContracts(tools: ContractTool[]) {
       if (reviewRequired(schema,ix,"INPUT",issues)) schemaCoverageLimited = true;
       reviewPropertyCounts(schema,ix,"INPUT",issues);
       reviewAdditionalProperties(schema,ix,"INPUT",issues);
+      reviewPropertyNames(schema,ix,"INPUT",issues);
       if (reviewPatternProperties(schema,ix,"INPUT",issues)) schemaCoverageLimited = true;
       const properties = object(schema?.properties);
       if (schema && Object.hasOwn(schema,"properties") && !properties) issues.push(flag(ix,
