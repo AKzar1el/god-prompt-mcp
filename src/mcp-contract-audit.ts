@@ -69,8 +69,17 @@ export function reviewMcpToolContracts(tools: ContractTool[]) {
       const schema = object(item.output_schema);
       if (schema?.type !== "object") issues.push(flag(ix,"UNUSUAL_OUTPUT_SCHEMA","medium",
         "Check whether the declared structured result schema is a well-scoped object."));
-      if (schema && Object.hasOwn(schema,"properties") && !object(schema.properties)) issues.push(flag(ix,
+      const properties = object(schema?.properties);
+      if (schema && Object.hasOwn(schema,"properties") && !properties) issues.push(flag(ix,
         "OUTPUT_PROPERTIES_NOT_OBJECT","medium","Supply an object mapping result property names to schemas."));
+      const entries = Object.values(properties ?? {});
+      if (entries.length > 35) {
+        schemaCoverageLimited = true;
+        issues.push(flag(ix,"OUTPUT_PROPERTY_REVIEW_LIMIT","low",
+          "Only the first 35 top-level output properties were eligible for inspection; review remaining properties separately."));
+      }
+      if (entries.slice(0,35).some(value => !object(value) && typeof value !== "boolean")) issues.push(flag(ix,
+        "OUTPUT_PROPERTY_SCHEMA_MALFORMED","medium","Supply an object or boolean schema for each declared output property."));
     }
     if (!item.input_schema) issues.push(flag(ix,"INPUT_SCHEMA_ABSENT","low",
       "Supply the declared input schema; argument constraints cannot be reviewed without it."));

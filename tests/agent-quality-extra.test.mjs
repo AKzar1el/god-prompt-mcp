@@ -216,6 +216,30 @@ test("P4.3 checks declared output schema shape without reflecting caller values"
   }
 });
 
+test("P4.3 detects malformed output property schemas and discloses bounded coverage",()=>{
+  const tool={name:"inspect_input",description:"Inspect supplied values without modification.",
+    annotations:{readOnlyHint:true,destructiveHint:false},input_schema:{type:"object"}};
+  const review=properties=>reviewMcpToolContracts(McpContractAuditSchema.parse({tools:[{
+    ...tool,output_schema:{type:"object",properties}
+  }]}).tools);
+  for(const malformed of [null,[],42,"PRIVATE_OUTPUT_PROPERTY_CANARY"]){
+    const r=review({first:malformed,second:malformed,allowed:true,denied:false});
+    assert.deepEqual(r.issues.map(x=>[x.tool_index,x.code,x.severity]),[[1,"OUTPUT_PROPERTY_SCHEMA_MALFORMED","medium"]]);
+    assert.equal(r.independently_verified,false);
+    assert.equal(r.truncated,false);
+    assert.doesNotMatch(JSON.stringify(r),/PRIVATE_OUTPUT_PROPERTY_CANARY/);
+  }
+  const properties=Object.fromEntries(Array.from({length:35},(_,i)=>[`field_${i}`,{type:"string"}]));
+  assert.equal(review(properties).status,"NO_DETERMINISTIC_SIGNALS");
+  assert.equal(review(properties).truncated,false);
+  const limited=review({...properties,late:null});
+  assert.deepEqual(limited.issues.map(x=>x.code),["OUTPUT_PROPERTY_REVIEW_LIMIT"]);
+  assert.equal(limited.truncated,true);
+  const both=review({first:null,...properties});
+  assert.deepEqual(both.issues.map(x=>x.code).sort(),["OUTPUT_PROPERTY_REVIEW_LIMIT","OUTPUT_PROPERTY_SCHEMA_MALFORMED"]);
+  assert.equal(both.truncated,true);
+});
+
 test("P4.4 detects conflicting publish policy, bypasses, duplication and ignores fenced content",()=>{
   const docs=[
     {source_id:"a",priority:"project",text:"Never publish without authorization.\nAlways verify the build."},
