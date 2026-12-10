@@ -44,6 +44,16 @@ export function planComparison(raw, seed = "godprompt-p5-v1") {
     warning:"Assign the same model/version and execution budget to both arms. Use isolated fresh checkouts and blinded runnable grading. This plan does not execute agents.",
   };
 }
+export function createResultsTemplate(raw, seed = "godprompt-p5-v1") {
+  const plan=planComparison(raw,seed);
+  const arm=(revision)=>({model:null,environment:null,revision,
+    passed:null,wall_ms:null,tokens:null,tool_calls:null,grade_source:null});
+  return {
+    suite_id:plan.suite_id,plan_hash:plan.plan_hash,
+    trials:plan.trials.map(({task_id,revision})=>({task_id,revision,
+      baseline:arm(revision),candidate:arm(revision)})),
+  };
+}
 function validateArm(arm,id) {
   if (!arm || typeof arm!=="object" || !safeID(arm.model) || !safeID(arm.environment) ||
       !safeID(arm.revision) || !Number.isInteger(arm.tool_calls) || !number(arm.wall_ms) ||
@@ -100,9 +110,10 @@ export function scoreComparison(raw, suite, seed="godprompt-p5-v1") {
   };
 }
 async function main(argv) {
-  if(argv.length<2) fail("Usage: node benchmarks/agent-ab/run.mjs plan suite.json [seed] | score suite.json results.json [seed]");
+  if(argv.length<2) fail("Usage: node benchmarks/agent-ab/run.mjs plan|template suite.json [seed] | score suite.json results.json [seed]");
   const mode=argv[0],suite=await readJson(argv[1]);
   if(mode==="plan") return planComparison(suite,argv[2]??"godprompt-p5-v1");
+  if(mode==="template") return createResultsTemplate(suite,argv[2]??"godprompt-p5-v1");
   if(mode==="score"&&argv[2]) return scoreComparison(await readJson(argv[2]),suite,argv[3]??"godprompt-p5-v1");
   fail("Unknown benchmark mode");
 }
