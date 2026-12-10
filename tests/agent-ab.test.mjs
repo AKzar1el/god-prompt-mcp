@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { planComparison,scoreComparison } from "../benchmarks/agent-ab/run.mjs";
+import * as benchmark from "../benchmarks/agent-ab/run.mjs";
+const { planComparison,scoreComparison } = benchmark;
 const suite={suite_id:"agent-ab-synthetic-test",tasks:Array.from({length:12},(_,i)=>({
   task_id:"task-"+i,revision:"fixture-v1",test_command:"node --test tests/task-"+i+".test.mjs",
 }))};
@@ -45,6 +46,43 @@ test("A/B scorer blocks missing, swapped, mismatched, self-reported and changed 
   assert.equal(self.status,"INCLUDES_AGENT_SELF_REPORTS");
   const duplicate={...suite,tasks:[...suite.tasks.slice(0,-1),suite.tasks[0]]};
   assert.throws(()=>planComparison(duplicate),/Duplicate/);
+});
+test("A/B results template is deterministic, plan-bound and never claims measurements",()=>{
+  const plan=planComparison(suite,"fixed-seed");
+  const draft=benchmark.createResultsTemplate(suite,"fixed-seed");
+  assert.deepEqual(draft,benchmark.createResultsTemplate(suite,"fixed-seed"));
+  assert.equal(draft.suite_id,plan.suite_id);
+  assert.equal(draft.plan_hash,plan.plan_hash);
+  assert.deepEqual(draft.trials.map(({task_id,revision})=>({task_id,revision})),
+    plan.trials.map(({task_id,revision})=>({task_id,revision})));
+  for(const row of draft.trials) {
+    for(const arm of [row.baseline,row.candidate]) {
+      assert.deepEqual(arm,{model:null,environment:null,revision:row.revision,
+        passed:null,wall_ms:null,tokens:null,tool_calls:null,grade_source:null});
+    }
+    assert.notEqual(row.baseline,row.candidate);
+  }
+  assert.throws(()=>scoreComparison(draft,suite,"fixed-seed"),/Invalid score evidence/);
+  assert.throws(()=>scoreComparison(draft,suite,"different-seed"),/plan hash/);
+  const measured=scores();
+  for(let i=0;i<draft.trials.length;i++) {
+    Object.assign(draft.trials[i].baseline,measured.trials[i].baseline);
+    Object.assign(draft.trials[i].candidate,measured.trials[i].candidate);
+  }
+  assert.deepEqual(scoreComparison(draft,suite,"fixed-seed"),scoreComparison(measured,suite,"fixed-seed"));
+});
+test("A/B CLI emits a score-compatible template for the shipped suite",async()=>{
+  const {spawnSync}=await import("node:child_process");
+  const {fileURLToPath}=await import("node:url");
+  const {readFile}=await import("node:fs/promises");
+  const runner=fileURLToPath(new URL("../benchmarks/agent-ab/run.mjs",import.meta.url));
+  const manifest=fileURLToPath(new URL("../benchmarks/agent-ab/suite.json",import.meta.url));
+  const result=spawnSync(process.execPath,[runner,"template",manifest,"fixed-seed"],{
+    encoding:"utf8",timeout:10000,windowsHide:true,maxBuffer:512*1024,
+  });
+  assert.equal(result.status,0,result.stderr);
+  const raw=JSON.parse(await readFile(manifest,"utf8"));
+  assert.deepEqual(JSON.parse(result.stdout),benchmark.createResultsTemplate(raw,"fixed-seed"));
 });
 test("A/B runner rejects small or unpinned suites",()=>{
   assert.throws(()=>planComparison({suite_id:"small",tasks:suite.tasks.slice(0,9)}),/10-100/);
