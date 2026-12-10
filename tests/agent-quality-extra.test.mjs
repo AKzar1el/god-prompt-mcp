@@ -842,6 +842,54 @@ test("P4.3 detects literal objects that cannot satisfy property-count bounds",()
   assert.equal(capped.truncated,true);
 });
 
+test("P4.3 detects literal objects that cannot satisfy top-level property restrictions",()=>{
+  const tool={name:"inspect_input",description:"Inspect supplied values without modification.",
+    annotations:{readOnlyHint:true,destructiveHint:false}};
+  const base={type:"object"};
+  const review=(input_schema,output_schema)=>reviewMcpToolContracts(
+    McpContractAuditSchema.parse({tools:[{...tool,input_schema,output_schema}]}).tools);
+  const key="PRIVATE_DISALLOWED_LITERAL_CANARY";
+  for(const [constraint,suffix] of [
+    [{additionalProperties:false,const:{[key]:1}},"CONST_PROPERTY_KEY_CONTRADICTION"],
+    [{properties:{[key]:false},const:{[key]:null}},"CONST_PROPERTY_KEY_CONTRADICTION"],
+    [{propertyNames:false,enum:[null,{[key]:1}]},"ENUM_PROPERTY_KEY_CONTRADICTION"],
+    [{additionalProperties:false,properties:{allowed:true},required:["allowed"],
+      enum:[{}, {allowed:1,[key]:2}]},"ENUM_PROPERTY_KEY_CONTRADICTION"],
+    [{additionalProperties:false,properties:{allowed:true},minProperties:1,
+      enum:[{}, {[key]:1}]},"ENUM_PROPERTY_KEY_CONTRADICTION"],
+  ]){
+    const schema={...base,...constraint};
+    for(const [input,output,direction] of [[schema,base,"INPUT"],[base,schema,"OUTPUT"]]){
+      const r=review(input,output);
+      assert.deepEqual(r.issues.map(x=>[x.code,x.severity]),[[`${direction}_${suffix}`,"medium"]]);
+      assert.equal(r.truncated,false);
+      assert.equal(r.independently_verified,false);
+      assert.doesNotMatch(JSON.stringify(r),/PRIVATE_DISALLOWED_LITERAL_CANARY/);
+    }
+  }
+  for(const schema of [
+    {...base,additionalProperties:false,const:{}},
+    {...base,propertyNames:false,enum:[{}, {a:1}]},
+    {...base,additionalProperties:false,properties:{allowed:true},enum:[{a:1},{allowed:null}]},
+    {...base,additionalProperties:false,patternProperties:{"^x":true},const:{xyz:1}},
+    {...base,properties:{denied:false},const:{other:{denied:1}}},
+    {...base,additionalProperties:false,properties:{["__proto__"]:true},const:{["__proto__"]:1}},
+  ]) assert.equal(review(schema,schema).status,"NO_DETERMINISTIC_SIGNALS");
+  assert.deepEqual(review({...base,additionalProperties:false,const:{toString:1}},base).issues.map(x=>x.code),
+    ["INPUT_CONST_PROPERTY_KEY_CONTRADICTION"]);
+  assert.deepEqual(review({...base,additionalProperties:false,properties:null,const:{a:1}},base).issues.map(x=>x.code),
+    ["INPUT_PROPERTIES_NOT_OBJECT"]);
+  const properties=Object.fromEntries(Array.from({length:35},(_,i)=>[`field_${i}`,true]));
+  const late={...properties,[key]:1};
+  const capped=review({...base,additionalProperties:false,properties,const:late},base);
+  assert.deepEqual(capped.issues.map(x=>x.code),["INPUT_LITERAL_KEY_REVIEW_LIMIT"]);
+  assert.equal(capped.truncated,true);
+  const many=review(base,{...base,additionalProperties:false,
+    enum:[...Array.from({length:35},()=>({a:1})),{}]});
+  assert.deepEqual(many.issues.map(x=>x.code),["OUTPUT_ENUM_REVIEW_LIMIT"]);
+  assert.equal(many.truncated,true);
+});
+
 test("P4.3 detects malformed output property schemas and discloses bounded coverage",()=>{
   const tool={name:"inspect_input",description:"Inspect supplied values without modification.",
     annotations:{readOnlyHint:true,destructiveHint:false},input_schema:{type:"object"}};

@@ -321,6 +321,29 @@ function reviewLiteralConstraints(schema: Record<string, unknown> | null, ix: nu
     return (!validPropertyCount(min) || count >= min) &&
       (!validPropertyCount(max) || count <= max);
   };
+  const properties = object(schema.properties);
+  const patterns = object(schema.patternProperties);
+  const closed = schema.additionalProperties === false &&
+    (!Object.hasOwn(schema,"properties") || properties !== null) &&
+    (!Object.hasOwn(schema,"patternProperties") || (patterns !== null && Object.keys(patterns).length === 0));
+  const hasKeyRestrictions = schema.type === "object" &&
+    (closed || properties !== null || schema.propertyNames === false);
+  let literalKeysLimited = false;
+  const satisfiesPropertyKeys = (value: unknown): boolean => {
+    const candidate = object(value);
+    if (!candidate || !satisfiesRequired(candidate) ||
+        (hasPropertyBounds && !satisfiesPropertyBounds(candidate))) return false;
+    const keys = Object.keys(candidate);
+    if (schema.propertyNames === false && keys.length > 0) return false;
+    if (!closed && !properties) return true;
+    if (keys.length > 35) literalKeysLimited = true;
+    // A forbidden own key proves this candidate impossible; never evaluate regexes
+    // or infer a violation from uninspected keys.
+    return !keys.slice(0,35).some(key => {
+      if (properties && Object.hasOwn(properties,key)) return properties[key] === false;
+      return closed;
+    });
+  };
   if (Object.hasOwn(schema,"enum")) {
     const values = schema.enum;
     if (!Array.isArray(values)) issues.push(flag(ix,`${direction}_ENUM_MALFORMED`,"medium",
@@ -341,6 +364,9 @@ function reviewLiteralConstraints(schema: Record<string, unknown> | null, ix: nu
       else if (!limited && hasPropertyBounds && !inspected.some(satisfiesPropertyBounds))
         issues.push(flag(ix,`${direction}_ENUM_PROPERTY_COUNT_CONTRADICTION`,"medium",
           "Supply at least one enum object satisfying both required keys and property-count bounds or revise the constraints."));
+      else if (!limited && hasKeyRestrictions && !inspected.some(satisfiesPropertyKeys))
+        issues.push(flag(ix,`${direction}_ENUM_PROPERTY_KEY_CONTRADICTION`,"medium",
+          "Supply at least one enum object satisfying required keys, property-count bounds and property-name restrictions or revise the constraints."));
     }
   }
   if (schema.type === "object" && Object.hasOwn(schema,"const") && !object(schema.const))
@@ -352,7 +378,12 @@ function reviewLiteralConstraints(schema: Record<string, unknown> | null, ix: nu
   else if (hasPropertyBounds && Object.hasOwn(schema,"const") && !satisfiesPropertyBounds(schema.const))
     issues.push(flag(ix,`${direction}_CONST_PROPERTY_COUNT_CONTRADICTION`,"medium",
       "Supply an object constant satisfying minProperties and maxProperties or revise the bounds."));
-  return limited;
+  else if (hasKeyRestrictions && Object.hasOwn(schema,"const") && !satisfiesPropertyKeys(schema.const))
+    issues.push(flag(ix,`${direction}_CONST_PROPERTY_KEY_CONTRADICTION`,"medium",
+      "Remove disallowed keys from the object constant or revise the property-name restrictions."));
+  if (literalKeysLimited) issues.push(flag(ix,`${direction}_LITERAL_KEY_REVIEW_LIMIT`,"low",
+    "Only the first 35 own keys per eligible literal object were inspected for property-name restrictions."));
+  return limited || literalKeysLimited;
 }
 
 function reviewPatternProperties(schema: Record<string, unknown> | null, ix: number,
