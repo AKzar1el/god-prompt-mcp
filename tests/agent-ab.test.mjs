@@ -71,6 +71,82 @@ test("A/B results template is deterministic, plan-bound and never claims measure
   }
   assert.deepEqual(scoreComparison(draft,suite,"fixed-seed"),scoreComparison(measured,suite,"fixed-seed"));
 });
+test("A/B readiness lists every unmeasured field without scoring an empty template",()=>{
+  const draft=benchmark.createResultsTemplate(suite,"fixed-seed");
+  const report=benchmark.checkComparison(draft,suite,"fixed-seed");
+  assert.equal(report.ready_to_score,false);
+  assert.equal(report.expected_tasks,12);
+  assert.equal(report.issues.length,12*2*7);
+  assert.ok(report.issues.every(x=>x.code==="MISSING_FIELD"));
+  assert.ok(report.issues.some(x=>x.path==="/trials/0/baseline/model"));
+  assert.ok(report.issues.some(x=>x.path==="/trials/11/candidate/grade_source"));
+  assert.equal(report.independently_verified,false);
+  assert.equal(report.causal_productivity_gain_claimed,false);
+  assert.throws(()=>scoreComparison(draft,suite,"fixed-seed"),/Invalid score evidence/);
+});
+test("A/B readiness shares scorer rules and reports mismatches without echoing submitted values",()=>{
+  const data=scores();
+  assert.equal(benchmark.checkComparison(data,suite,"fixed-seed").ready_to_score,true);
+  data.trials[0].candidate.model="private-model-label";
+  data.trials[1].baseline.tokens=-1;
+  data.trials[2].candidate.grade_source=null;
+  data.trials[3].candidate.revision="wrong-revision";
+  const report=benchmark.checkComparison(data,suite,"fixed-seed");
+  assert.equal(report.ready_to_score,false);
+  for(const [path,code] of [["/trials/0/candidate/model","MISMATCH"],["/trials/1/baseline/tokens","INVALID_FIELD"],
+    ["/trials/2/candidate/grade_source","MISSING_FIELD"],["/trials/3/candidate/revision","MISMATCH"]]) {
+    assert.ok(report.issues.some(x=>x.path===path&&x.code===code),path);
+  }
+  assert.ok(!JSON.stringify(report).includes("private-model-label"));
+  assert.ok(!JSON.stringify(report).includes("wrong-revision"));
+  assert.throws(()=>scoreComparison(data,suite,"fixed-seed"),/Model/);
+  const wrongPlan=benchmark.checkComparison(scores(),suite,"other-seed");
+  assert.ok(wrongPlan.issues.some(x=>x.path==="/plan_hash"));
+  const incomplete=scores();incomplete.trials.pop();
+  assert.ok(benchmark.checkComparison(incomplete,suite,"fixed-seed").issues.some(x=>x.code==="MISSING_TASK"));
+  const duplicate=scores();duplicate.trials[1]=duplicate.trials[0];
+  assert.ok(benchmark.checkComparison(duplicate,suite,"fixed-seed").issues.some(x=>x.code==="DUPLICATE_TASK"));
+});
+test("A/B readiness CLI prints JSON with a nonzero exit for incomplete evidence",async()=>{
+  const {spawnSync}=await import("node:child_process");
+  const {fileURLToPath}=await import("node:url");
+  const runner=fileURLToPath(new URL("../benchmarks/agent-ab/run.mjs",import.meta.url));
+  const manifest=fileURLToPath(new URL("../benchmarks/agent-ab/suite.json",import.meta.url));
+  const result=spawnSync(process.execPath,[runner,"check",manifest,manifest,"fixed-seed"],{
+    encoding:"utf8",timeout:10000,windowsHide:true,maxBuffer:512*1024,
+  });
+  assert.equal(result.status,1,result.stderr);
+  const report=JSON.parse(result.stdout);
+  assert.equal(report.ready_to_score,false);
+  assert.ok(report.issues.some(x=>x.path==="/plan_hash"));
+});
+test("A/B readiness CLI exits zero for complete paired records without producing a score",async()=>{
+  const {spawnSync}=await import("node:child_process");
+  const {fileURLToPath}=await import("node:url");
+  const {mkdtemp,writeFile,unlink,rmdir}=await import("node:fs/promises");
+  const {tmpdir}=await import("node:os");
+  const {join}=await import("node:path");
+  const runner=fileURLToPath(new URL("../benchmarks/agent-ab/run.mjs",import.meta.url));
+  const dir=await mkdtemp(join(tmpdir(),"godprompt-ab-check-"));
+  const suitePath=join(dir,"suite.json"), resultsPath=join(dir,"results.json");
+  try {
+    await writeFile(suitePath,JSON.stringify(suite),{flag:"wx"});
+    await writeFile(resultsPath,JSON.stringify(scores()),{flag:"wx"});
+    const result=spawnSync(process.execPath,[runner,"check",suitePath,resultsPath,"fixed-seed"],{
+      encoding:"utf8",timeout:10000,windowsHide:true,maxBuffer:512*1024,
+    });
+    assert.equal(result.status,0,result.stderr);
+    const report=JSON.parse(result.stdout);
+    assert.equal(report.status,"READY_TO_SCORE");
+    assert.equal(report.ready_to_score,true);
+    assert.deepEqual(report.issues,[]);
+    assert.equal(report.independently_verified,false);
+    assert.equal(report.paired_deltas_candidate_minus_baseline,undefined);
+  } finally {
+    for(const path of [suitePath,resultsPath]) await unlink(path).catch(e=>{if(e.code!=="ENOENT")throw e;});
+    await rmdir(dir);
+  }
+});
 test("A/B CLI emits a score-compatible template for the shipped suite",async()=>{
   const {spawnSync}=await import("node:child_process");
   const {fileURLToPath}=await import("node:url");

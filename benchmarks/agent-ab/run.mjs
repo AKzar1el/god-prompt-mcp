@@ -54,37 +54,83 @@ export function createResultsTemplate(raw, seed = "godprompt-p5-v1") {
       baseline:arm(revision),candidate:arm(revision)})),
   };
 }
-function validateArm(arm,id) {
-  if (!arm || typeof arm!=="object" || !safeID(arm.model) || !safeID(arm.environment) ||
-      !safeID(arm.revision) || !Number.isInteger(arm.tool_calls) || !number(arm.wall_ms) ||
-      !number(arm.tokens) || !number(arm.tool_calls) || typeof arm.passed!=="boolean" ||
-      !["test_runner","agent_report"].includes(arm.grade_source))
-    fail("Invalid score evidence for task "+id);
+const armFields = [
+  ["model",safeID,"model identifier"],
+  ["environment",safeID,"environment identifier"],
+  ["revision",safeID,"frozen task revision"],
+  ["passed",v=>typeof v==="boolean","boolean test outcome"],
+  ["wall_ms",number,"nonnegative finite milliseconds"],
+  ["tokens",number,"nonnegative finite token count"],
+  ["tool_calls",v=>number(v)&&Number.isInteger(v),"nonnegative integer call count"],
+  ["grade_source",v=>["test_runner","agent_report"].includes(v),"test_runner or agent_report"],
+];
+// Both readiness and scoring use the same validation, never echoing supplied evidence values.
+function inspectScores(raw,suite,seed) {
+  const expected=planComparison(suite,seed), cases=new Map(), issues=[];
+  const add=(path,code,expectation,error,task_id)=>issues.push({path,code,expectation,
+    ...(task_id===undefined?{}:{task_id}),error});
+  const bindingError="Scores are not bound to the complete frozen suite and plan hash";
+  if(raw?.suite_id!==expected.suite_id) add("/suite_id","MISMATCH","suite ID from the selected plan",bindingError);
+  if(raw?.plan_hash!==expected.plan_hash) add("/plan_hash","MISMATCH","hash from the selected plan and seed",bindingError);
+  if(!Array.isArray(raw?.trials)||raw.trials.length!==expected.trials.length)
+    add("/trials","INVALID_COUNT",`${expected.trials.length} matched task rows`,bindingError);
+  // The manifest allows at most 100 tasks; do not generate unbounded reports for malformed input.
+  if(!Array.isArray(raw?.trials)||raw.trials.length>100) return {expected,cases,issues};
+  const taskIDs=new Set(expected.trials.map(t=>t.task_id));
+  for(const [index,row] of raw.trials.entries()) {
+    const path=`/trials/${index}/task_id`, error="Invalid or duplicate score row";
+    if(!row||!safeID(row.task_id)) {add(path,"INVALID_TASK","task ID from the plan",error);continue;}
+    if(cases.has(row.task_id)) {add(path,"DUPLICATE_TASK","one row per task",error);continue;}
+    if(!taskIDs.has(row.task_id)) {add(path,"UNEXPECTED_TASK","task ID from the plan",error);continue;}
+    cases.set(row.task_id,{row,index});
+  }
+  for(const task of expected.trials) {
+    const id=task.task_id, entry=cases.get(id), missing="Missing or changed task "+id;
+    if(!entry) {add("/trials","MISSING_TASK","matched row for the frozen task",missing,id);continue;}
+    const {row,index}=entry,path=`/trials/${index}`;
+    const invalid="Invalid score evidence for task "+id;
+    const mismatch="Model, environment or task revision mismatch in "+id;
+    if(row.revision!==task.revision) add(path+"/revision","MISMATCH","frozen task revision",missing,id);
+    for(const variant of ["baseline","candidate"]) {
+      const arm=row[variant], prefix=path+"/"+variant;
+      if(!arm||typeof arm!=="object") {
+        add(prefix,arm==null?"MISSING_FIELD":"INVALID_FIELD","measured arm object",!arm?missing:invalid,id);
+        continue;
+      }
+      for(const [key,valid,expectation] of armFields) {
+        if(!valid(arm[key])) add(prefix+"/"+key,arm[key]==null?"MISSING_FIELD":"INVALID_FIELD",expectation,invalid,id);
+      }
+      if(safeID(arm.revision)&&arm.revision!==task.revision)
+        add(prefix+"/revision","MISMATCH","frozen task revision",mismatch,id);
+    }
+    for(const key of ["model","environment"]) {
+      if(safeID(row.baseline?.[key])&&safeID(row.candidate?.[key])&&row.baseline[key]!==row.candidate[key])
+        add(path+"/candidate/"+key,"MISMATCH","same identifier as baseline",mismatch,id);
+    }
+  }
+  return {expected,cases,issues};
+}
+export function checkComparison(raw,suite,seed="godprompt-p5-v1") {
+  const {expected,issues}=inspectScores(raw,suite,seed);
+  return {
+    status:issues.length?"INCOMPLETE_OR_INVALID":"READY_TO_SCORE",
+    ready_to_score:issues.length===0,suite_id:expected.suite_id,plan_hash:expected.plan_hash,
+    expected_tasks:expected.trials.length,issues:issues.map(({error,...issue})=>issue),
+    independently_verified:false,causal_productivity_gain_claimed:false,
+  };
 }
 function median(values) {
   const list=[...values].sort((a,b)=>a-b);
   return list.length%2 ? list[(list.length-1)/2] : (list[list.length/2-1]+list[list.length/2])/2;
 }
 export function scoreComparison(raw, suite, seed="godprompt-p5-v1") {
-  const expected=planComparison(suite,seed);
-  if (!raw || raw.suite_id!==expected.suite_id || raw.plan_hash!==expected.plan_hash ||
-    !Array.isArray(raw.trials) || raw.trials.length!==expected.trials.length)
-    fail("Scores are not bound to the complete frozen suite and plan hash");
-  const cases=new Map();
-  for (const row of raw.trials) {
-    if (!row || !safeID(row.task_id) || cases.has(row.task_id)) fail("Invalid or duplicate score row");
-    cases.set(row.task_id,row);
-  }
+  const {expected,cases,issues}=inspectScores(raw,suite,seed);
+  if(issues.length) fail(issues[0].error);
   const differences={passed:[],tokens:[],wall_ms:[],tool_calls:[]};
   const outcomes=[];
   let improvements=0,regressions=0,graderCases=0;
   for (const task of expected.trials) {
-    const item=cases.get(task.task_id);
-    if (!item || !item.baseline || !item.candidate || item.revision!==task.revision) fail("Missing or changed task "+task.task_id);
-    validateArm(item.baseline,task.task_id); validateArm(item.candidate,task.task_id);
-    if (item.baseline.model!==item.candidate.model || item.baseline.environment!==item.candidate.environment ||
-        item.baseline.revision!==task.revision || item.candidate.revision!==task.revision)
-      fail("Model, environment or task revision mismatch in "+task.task_id);
+    const item=cases.get(task.task_id).row;
     const a=item.baseline,b=item.candidate;
     for(const k of ["tokens","wall_ms","tool_calls"])differences[k].push(b[k]-a[k]);
     differences.passed.push(Number(b.passed)-Number(a.passed));
@@ -110,10 +156,15 @@ export function scoreComparison(raw, suite, seed="godprompt-p5-v1") {
   };
 }
 async function main(argv) {
-  if(argv.length<2) fail("Usage: node benchmarks/agent-ab/run.mjs plan|template suite.json [seed] | score suite.json results.json [seed]");
+  if(argv.length<2) fail("Usage: node benchmarks/agent-ab/run.mjs plan|template suite.json [seed] | check|score suite.json results.json [seed]");
   const mode=argv[0],suite=await readJson(argv[1]);
   if(mode==="plan") return planComparison(suite,argv[2]??"godprompt-p5-v1");
   if(mode==="template") return createResultsTemplate(suite,argv[2]??"godprompt-p5-v1");
+  if(mode==="check"&&argv[2]) {
+    const report=checkComparison(await readJson(argv[2]),suite,argv[3]??"godprompt-p5-v1");
+    if(!report.ready_to_score) process.exitCode=1;
+    return report;
+  }
   if(mode==="score"&&argv[2]) return scoreComparison(await readJson(argv[2]),suite,argv[3]??"godprompt-p5-v1");
   fail("Unknown benchmark mode");
 }
