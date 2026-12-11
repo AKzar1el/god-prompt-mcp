@@ -59,6 +59,8 @@ GitHub can be read directly or from a **sanitized snapshot produced with an exis
 
 To review a native MCP `tools/list` JSON export locally, use `godprompt-proof mcp-contracts --snapshot tools-list.json` with a package or source build that includes this command. It reuses the bounded contract reviewer, requires no network, and returns indexed hints rather than raw tool schemas. See the [offline MCP contract audit example](docs/local-proof-bridge.md#f-offline-mcp-contract-audit).
 
+To compare two saved catalogs (for example, hosted versus stdio or before versus after a candidate release), use `godprompt-proof mcp-contract-diff --baseline before.json --snapshot after.json` with a build that includes the command. It reports added, removed and structurally changed contracts by inventory position without exposing raw metadata or making a compatibility claim.
+
 **ChatGPT publishing and storage:** The public hosted MCP remains **stateless** and does **not** create personal memory or store a JSONL file for ChatGPT users. Per-project learning is an **explicitly enabled local CLI**, not a hosted MCP feature. See [the hosting, privacy, local installation and release checklist](docs/chatgpt-local-first.md). Cloud sync is **not** included.
 
 ## Progressive Disclosure
