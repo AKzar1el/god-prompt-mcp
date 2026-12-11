@@ -688,6 +688,7 @@ const PROOF_HELP = [
   "  review          Assess an unverified v1 evidence bundle locally (no network)",
   "  mcp-contracts   Review a native tools/list JSON snapshot offline (--snapshot file)",
   "  mcp-contract-diff Compare two native tools/list JSON snapshots offline (--baseline file --snapshot file)",
+  "                    Optional --fail-on-drift true: exit 2 on structural drift, preserving JSON output",
   "",
   "Local feedback commands:",
   "  learn-review    Save generic HOLD lessons from a reviewed report",
@@ -709,7 +710,7 @@ function parseOptions(argv) {
     codexify: ["contract", "export"],
     review: ["bundle", "contract", "export"],
     "mcp-contracts": ["snapshot"],
-    "mcp-contract-diff": ["baseline", "snapshot"],
+    "mcp-contract-diff": ["baseline", "snapshot", "fail-on-drift"],
     pack: ["contract","repo","sha","map","pr","snapshot","codexify"],
     learn: ["project", "outcome", "pattern", "lesson", "verified"],
     lessons: ["project"],
@@ -733,6 +734,9 @@ function parseOptions(argv) {
 }
 export async function cli(argv = process.argv.slice(2)) {
   const { command, opts } = parseOptions(argv);
+  return executeCommand(command, opts);
+}
+async function executeCommand(command, opts) {
   if (command === "help") return PROOF_HELP;
   if (command === "mcp-contracts") {
     if (!opts.snapshot) fail("mcp-contracts requires --snapshot");
@@ -740,6 +744,9 @@ export async function cli(argv = process.argv.slice(2)) {
   }
   if (command === "mcp-contract-diff") {
     if (!opts.baseline || !opts.snapshot) fail("mcp-contract-diff requires --baseline --snapshot");
+    if (Object.hasOwn(opts, "fail-on-drift") && !["true", "false"].includes(opts["fail-on-drift"])) {
+      fail("--fail-on-drift accepts true or false");
+    }
     return compareMcpContractSnapshots(await readMcpContractSnapshot(opts.baseline), await readMcpContractSnapshot(opts.snapshot));
   }
   if (command === "github") {
@@ -841,10 +848,16 @@ async function isDirectInvocation() {
   }
 }
 const invokedAsScript = await isDirectInvocation();
+async function runDirect() {
+  const { command, opts } = parseOptions(process.argv.slice(2));
+  const result = await executeCommand(command, opts);
+  process.stdout.write((typeof result === "string" ? result : JSON.stringify(result, null, 2)) + "\n");
+  if (command === "mcp-contract-diff" && opts["fail-on-drift"] === "true" && !result.identical_within_scope) {
+    process.exitCode = 2;
+  }
+}
 if (invokedAsScript) {
-  cli().then((result) => {
-    process.stdout.write((typeof result === "string" ? result : JSON.stringify(result, null, 2)) + "\n");
-  }).catch((error) => {
+  runDirect().catch((error) => {
     process.stderr.write("GodPrompt proof bridge: " + error.message + "\n");
     process.exitCode = 1;
   });

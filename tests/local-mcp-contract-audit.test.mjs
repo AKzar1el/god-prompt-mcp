@@ -117,6 +117,14 @@ test("offline contract diff maps reordered tools and changed fields without expo
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(JSON.parse(result.stdout), report);
     assert.equal(result.stderr, "");
+    for (const [mode, status] of [["true", 2], ["false", 0]]) {
+      const args = ["mcp-contract-diff", "--baseline", before, "--snapshot", after, "--fail-on-drift", mode];
+      const gated = spawnSync(process.execPath, [entry, ...args], { encoding: "utf8", timeout: 10000, windowsHide: true });
+      assert.equal(gated.status, status, gated.stderr);
+      assert.deepEqual(JSON.parse(gated.stdout), report);
+      assert.equal(gated.stderr, "");
+      assert.deepEqual(await cli(args), report);
+    }
   }));
 });
 
@@ -127,6 +135,12 @@ test("offline contract diff ignores object and inventory order but preserves arr
     const report = await cli(["mcp-contract-diff", "--baseline", before, "--snapshot", after]);
     assert.equal(report.identical_within_scope, true);
     assert.deepEqual(report.changed, []);
+    const entry = fileURLToPath(new URL("../bin/godprompt-proof.mjs", import.meta.url));
+    const result = spawnSync(process.execPath, [entry, "mcp-contract-diff", "--baseline", before, "--snapshot", after, "--fail-on-drift", "true"], {
+      encoding: "utf8", timeout: 10000, windowsHide: true,
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), report);
   }));
   await withSnapshot({ tools: [tool] }, before => withSnapshot({ tools: [{ ...reordered, inputSchema: { ...reordered.inputSchema, required: ["b", "a"] } }] }, async after => {
     const report = await cli(["mcp-contract-diff", "--baseline", before, "--snapshot", after]);
@@ -149,5 +163,20 @@ test("offline contract diff ignores object and inventory order but preserves arr
     }));
   }
   assert.match(await cli(["--help"]), /mcp-contract-diff/);
+  assert.match(await cli(["mcp-contract-diff", "--help"]), /--fail-on-drift true/);
   await assert.rejects(cli(["mcp-contract-diff", "--snapshot", "missing.json"]), /requires --baseline --snapshot/);
+});
+
+test("offline contract drift gate distinguishes invalid input from a valid changed catalog", async () => {
+  const entry = fileURLToPath(new URL("../bin/godprompt-proof.mjs", import.meta.url));
+  await withSnapshot({ tools: nativeTools }, before => withSnapshot({ tools: nativeTools, nextCursor: privateMarker }, async after => {
+    for (const [mode, message] of [["yes", /accepts true or false/], ["", /accepts true or false/], ["true", /complete tools\/list/]]) {
+      const args = ["mcp-contract-diff", "--baseline", before, "--snapshot", after, "--fail-on-drift", mode];
+      const result = spawnSync(process.execPath, [entry, ...args], { encoding: "utf8", timeout: 10000, windowsHide: true });
+      assert.equal(result.status, 1, result.stderr);
+      assert.equal(result.stdout, "");
+      assert.match(result.stderr, message);
+      assert.doesNotMatch(result.stderr, /PRIVATE_SCHEMA_CANARY/);
+    }
+  }));
 });
