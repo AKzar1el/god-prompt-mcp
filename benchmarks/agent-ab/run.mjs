@@ -141,32 +141,49 @@ function median(values) {
   const list=[...values].sort((a,b)=>a-b);
   return list.length%2 ? list[(list.length-1)/2] : (list[list.length/2-1]+list[list.length/2])/2;
 }
+function summarizeDeltas(differences) {
+  return Object.fromEntries(Object.entries(differences).map(([key,values])=>
+    [key,{mean:values.reduce((a,b)=>a+b,0)/values.length,median:median(values)}]));
+}
 export function scoreComparison(raw, suite, seed="godprompt-p5-v1") {
   const {expected,cases,issues}=inspectScores(raw,suite,seed);
   if(issues.length) fail(issues[0].error);
   const differences={passed:[],tokens:[],wall_ms:[],tool_calls:[]};
+  const bothPassedDifferences={tokens:[],wall_ms:[],tool_calls:[]};
   const outcomes=[];
-  let improvements=0,regressions=0,graderCases=0;
+  let improvements=0,regressions=0,graderCases=0,bothPassed=0,bothFailed=0,bothPassedGraderCases=0;
   for (const task of expected.trials) {
     const item=cases.get(task.task_id).row;
     const a=item.baseline,b=item.candidate;
-    for(const k of ["tokens","wall_ms","tool_calls"])differences[k].push(b[k]-a[k]);
+    const bothPass=a.passed&&b.passed;
+    const bothTestRunner=a.grade_source==="test_runner"&&b.grade_source==="test_runner";
+    for(const k of ["tokens","wall_ms","tool_calls"]) {
+      const delta=b[k]-a[k];
+      differences[k].push(delta);
+      if(bothPass) bothPassedDifferences[k].push(delta);
+    }
     differences.passed.push(Number(b.passed)-Number(a.passed));
     if(!a.passed&&b.passed)improvements++;
     if(a.passed&&!b.passed)regressions++;
-    if(a.grade_source==="test_runner"&&b.grade_source==="test_runner")graderCases++;
+    if(bothTestRunner)graderCases++;
+    if(bothPass) {
+      bothPassed++;
+      if(bothTestRunner)bothPassedGraderCases++;
+    } else if(!a.passed&&!b.passed) bothFailed++;
     outcomes.push({task_id:task.task_id,baseline_passed:a.passed,candidate_passed:b.passed,
       grade_sources:[a.grade_source,b.grade_source]});
   }
   const n=outcomes.length;
-  const means=Object.fromEntries(Object.entries(differences).map(([key,values])=>
-    [key,{mean:values.reduce((a,b)=>a+b,0)/n,median:median(values)}]));
+  const means=summarizeDeltas(differences);
   return {
     status:graderCases===n?"REPORTED_TEST_RUNNER_RESULTS":"INCLUDES_AGENT_SELF_REPORTS",
     suite_id:expected.suite_id,plan_hash:expected.plan_hash,matched_tasks:n,
     improved:improvements,regressed:regressions,unchanged:n-improvements-regressions,
     reported_test_runner_pairs:graderCases,
     paired_deltas_candidate_minus_baseline:means,
+    both_passed_pairs:bothPassed,both_failed_pairs:bothFailed,
+    both_passed_reported_test_runner_pairs:bothPassedGraderCases,
+    both_passed_resource_deltas_candidate_minus_baseline:bothPassed?summarizeDeltas(bothPassedDifferences):null,
     case_results:outcomes,
     independently_verified:false,
     causal_productivity_gain_claimed:false,

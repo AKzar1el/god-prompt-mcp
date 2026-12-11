@@ -34,6 +34,49 @@ test("A/B score retains paired tasks and never asserts causal productivity",()=>
   assert.equal(r.causal_productivity_gain_claimed,false);
   assert.equal(r.independently_verified,false);
 });
+test("A/B score separates resource comparisons for pairs that both passed",()=>{
+  const data=scores();
+  for(const row of data.trials) {
+    row.baseline.passed=false;
+    row.candidate.passed=false;
+    row.candidate.tokens=0;
+    row.candidate.wall_ms=0;
+    row.candidate.tool_calls=0;
+  }
+  for(const [index,tokens,wall_ms,tool_calls] of [[0,400,700,7],[1,600,1100,12]]) {
+    const row=data.trials[index];
+    row.baseline.passed=true;
+    Object.assign(row.candidate,{passed:true,tokens,wall_ms,tool_calls});
+  }
+  data.trials[1].candidate.grade_source="agent_report";
+  data.trials[2].candidate.passed=true;
+  data.trials[3].baseline.passed=true;
+  const result=scoreComparison(data,suite,"fixed-seed");
+  assert.equal(result.both_passed_pairs,2);
+  assert.equal(result.both_failed_pairs,8);
+  assert.equal(result.both_passed_reported_test_runner_pairs,1);
+  assert.equal(result.improved,1);
+  assert.equal(result.regressed,1);
+  assert.deepEqual(result.both_passed_resource_deltas_candidate_minus_baseline,{
+    tokens:{mean:0,median:0},wall_ms:{mean:-100,median:-100},tool_calls:{mean:-0.5,median:-0.5},
+  });
+  assert.ok(result.paired_deltas_candidate_minus_baseline.tokens.mean<0);
+  assert.equal(result.independently_verified,false);
+  assert.equal(result.causal_productivity_gain_claimed,false);
+});
+test("A/B score reports no matched-pass efficiency estimate without common successes",()=>{
+  const data=scores();
+  for(const row of data.trials) {
+    row.baseline.passed=false;
+    row.candidate.passed=false;
+  }
+  const result=scoreComparison(data,suite,"fixed-seed");
+  assert.equal(result.both_passed_pairs,0);
+  assert.equal(result.both_failed_pairs,12);
+  assert.equal(result.both_passed_reported_test_runner_pairs,0);
+  assert.equal(result.both_passed_resource_deltas_candidate_minus_baseline,null);
+  assert.equal(result.paired_deltas_candidate_minus_baseline.tokens.mean,-50);
+});
 test("A/B plans bind the task description, allowed edits and time budget",()=>{
   const protocol=structuredClone(suite);
   Object.assign(protocol.tasks[0],{description:"Repair the bug",allowed_paths:["src/broken.mjs"],time_budget_minutes:8});
