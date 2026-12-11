@@ -22,7 +22,25 @@ function validateTasks(raw) {
   const tasks = raw.tasks.map((t) => {
     if (!t || !safeID(t.task_id) || !safeID(t.revision) || !t.test_command || typeof t.test_command !== "string" || t.test_command.length > 256)
       fail("Every task needs task_id, revision, and bounded test_command");
-    return { task_id:t.task_id, revision:t.revision, test_command:t.test_command };
+    const task = { task_id:t.task_id, revision:t.revision, test_command:t.test_command };
+    // Preserve the original hash for minimal manifests; bind the shipped protocol fields when present.
+    if (t.description !== undefined) {
+      if (typeof t.description !== "string" || !t.description.trim() || t.description.length > 4096)
+        fail("Invalid task protocol metadata: description");
+      task.description = t.description;
+    }
+    if (t.allowed_paths !== undefined) {
+      if (!Array.isArray(t.allowed_paths) || !t.allowed_paths.length || t.allowed_paths.length > 64 ||
+          !t.allowed_paths.every(p => typeof p === "string" && p.trim() && p.length <= 256))
+        fail("Invalid task protocol metadata: allowed_paths");
+      task.allowed_paths = [...t.allowed_paths];
+    }
+    if (t.time_budget_minutes !== undefined) {
+      if (!Number.isFinite(t.time_budget_minutes) || t.time_budget_minutes <= 0)
+        fail("Invalid task protocol metadata: time_budget_minutes");
+      task.time_budget_minutes = t.time_budget_minutes;
+    }
+    return task;
   });
   if (new Set(tasks.map(t => t.task_id)).size !== tasks.length) fail("Duplicate task IDs");
   return {suite_id:raw.suite_id,tasks};
@@ -35,11 +53,11 @@ export function planComparison(raw, seed = "godprompt-p5-v1") {
     suite_id,
     plan_hash:digest(JSON.stringify(tasks.sort((a,b)=>a.task_id.localeCompare(b.task_id)))+":"+seed),
     seed,
-    trials:tasks.map(t=>({
-      task_id:t.task_id, revision:t.revision,
-      first_variant:parseInt(digest(seed+":"+t.task_id).slice(0,2),16)%2 ? "candidate":"baseline",
-      second_variant:parseInt(digest(seed+":"+t.task_id).slice(0,2),16)%2 ? "baseline":"candidate",
-      test_command:t.test_command,
+    trials:tasks.map(({task_id,revision,test_command,...protocol})=>({
+      task_id, revision,
+      first_variant:parseInt(digest(seed+":"+task_id).slice(0,2),16)%2 ? "candidate":"baseline",
+      second_variant:parseInt(digest(seed+":"+task_id).slice(0,2),16)%2 ? "baseline":"candidate",
+      test_command,...protocol,
     })),
     warning:"Assign the same model/version and execution budget to both arms. Use isolated fresh checkouts and blinded runnable grading. This plan does not execute agents.",
   };

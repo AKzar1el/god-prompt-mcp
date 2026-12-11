@@ -34,6 +34,33 @@ test("A/B score retains paired tasks and never asserts causal productivity",()=>
   assert.equal(r.causal_productivity_gain_claimed,false);
   assert.equal(r.independently_verified,false);
 });
+test("A/B plans bind the task description, allowed edits and time budget",()=>{
+  const protocol=structuredClone(suite);
+  Object.assign(protocol.tasks[0],{description:"Repair the bug",allowed_paths:["src/broken.mjs"],time_budget_minutes:8});
+  const plan=planComparison(protocol,"fixed-seed");
+  const result=benchmark.createResultsTemplate(protocol,"fixed-seed");
+  const trial=plan.trials.find(t=>t.task_id===protocol.tasks[0].task_id);
+  assert.equal(trial.description,"Repair the bug");
+  assert.deepEqual(trial.allowed_paths,["src/broken.mjs"]);
+  assert.equal(trial.time_budget_minutes,8);
+  for(const [key,value] of [["description","Different instructions"],["allowed_paths",["src/other.mjs"]],["time_budget_minutes",9]]) {
+    const changed=structuredClone(protocol);
+    changed.tasks[0][key]=value;
+    assert.notEqual(planComparison(changed,"fixed-seed").plan_hash,plan.plan_hash,key);
+    assert.ok(benchmark.checkComparison(result,changed,"fixed-seed").issues.some(x=>x.path==="/plan_hash"),key);
+    assert.throws(()=>scoreComparison(result,changed,"fixed-seed"),/plan hash/,key);
+  }
+  assert.notEqual(plan.plan_hash,planComparison(suite,"fixed-seed").plan_hash);
+  const reordered={...protocol,tasks:[...protocol.tasks].reverse()};
+  assert.deepEqual(planComparison(reordered,"fixed-seed"),plan);
+});
+test("A/B plans reject malformed optional protocol metadata",()=>{
+  for(const [key,value] of [["description",null],["allowed_paths",[]],["allowed_paths",[42]],["time_budget_minutes",0],["time_budget_minutes","8"]]) {
+    const changed=structuredClone(suite);
+    changed.tasks[0][key]=value;
+    assert.throws(()=>planComparison(changed,"fixed-seed"),/protocol metadata/,key);
+  }
+});
 test("A/B scorer blocks missing, swapped, mismatched, self-reported and changed task identities",()=>{
   const data=scores();
   data.trials[0].candidate.model="gpt-5";
