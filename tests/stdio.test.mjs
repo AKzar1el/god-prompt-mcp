@@ -1,8 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { readFile, mkdtemp, writeFile, unlink, rmdir } from "node:fs/promises";
 import { createInterface } from "node:readline";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { cli as proofCli } from "../bin/godprompt-proof.mjs";
 
 const packageJson = JSON.parse(
   await readFile(new URL("../package.json", import.meta.url), "utf8")
@@ -143,6 +146,18 @@ test("builds a stdio MCP server exposing current GodPrompt content", async (t) =
   const listed = await request(child, pending, 2, "tools/list");
   const toolNames = listed.tools.map((tool) => tool.name).sort();
   assert.deepEqual(toolNames, EXPECTED_TOOLS);
+  const snapshotDir = await mkdtemp(join(tmpdir(), "godprompt-stdio-contract-"));
+  const snapshotPath = join(snapshotDir, "tools-list.json");
+  try {
+    await writeFile(snapshotPath, JSON.stringify(listed), { flag: "wx" });
+    const report = await proofCli(["mcp-contracts", "--snapshot", snapshotPath]);
+    assert.equal(report.reviewed_tools, EXPECTED_TOOLS.length);
+    assert.equal(report.independently_verified, false);
+    assert.ok(report.issues.every(issue => issue.tool_index >= 1 && issue.tool_index <= listed.tools.length));
+  } finally {
+    await unlink(snapshotPath);
+    await rmdir(snapshotDir);
+  }
   for (const tool of listed.tools) {
     assert.equal(typeof tool.title, "string", `${tool.name} must expose a title`);
     assert.ok(tool.title.trim(), `${tool.name} must expose a non-empty title`);

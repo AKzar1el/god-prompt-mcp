@@ -57,6 +57,8 @@ GitHub can be read directly or from a **sanitized snapshot produced with an exis
 
 **The optional CLI ships with v1.1.1**, but it is not installed or enabled automatically on a user's computer. The hosted MCP cannot read local files. See [local proof bridge setup, limitations, and examples](docs/local-proof-bridge.md). The CLI is optional; the MCP server continues to work without it.
 
+To review a native MCP `tools/list` JSON export locally, use `godprompt-proof mcp-contracts --snapshot tools-list.json` with a package or source build that includes this command. It reuses the bounded contract reviewer, requires no network, and returns indexed hints rather than raw tool schemas. See the [offline MCP contract audit example](docs/local-proof-bridge.md#f-offline-mcp-contract-audit).
+
 **ChatGPT publishing and storage:** The public hosted MCP remains **stateless** and does **not** create personal memory or store a JSONL file for ChatGPT users. Per-project learning is an **explicitly enabled local CLI**, not a hosted MCP feature. See [the hosting, privacy, local installation and release checklist](docs/chatgpt-local-first.md). Cloud sync is **not** included.
 
 ## Progressive Disclosure

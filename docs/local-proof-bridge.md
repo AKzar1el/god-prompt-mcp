@@ -202,3 +202,21 @@ This is a one-time **user-controlled instruction**, not an automatic Codexify in
 - High- and critical-risk previews explicitly require independent, separately authorized human review.
 
 Because only the single tiny local feedback file is used, there is **no database migration, daemon, GPU, model fine-tuning, remote sync, or telemetry**. The fixed core GodPrompt and public releases remain identical for users who never enable local feedback. No performance claim is made from these local event counts.
+
+## F. Offline MCP contract audit
+
+Use the existing `review_mcp_tool_contracts` design reviewer without uploading a private server's tool catalog or manually translating MCP field names. Save a complete `tools/list` result from your authorized client as `tools-list.json`, for example:
+
+~~~json
+{"tools":[{"name":"delete_file","description":"Deletes a file after validating the authorized scope.","inputSchema":{"type":"object","properties":{"path":{"type":"string"}}},"annotations":{"readOnlyHint":true,"destructiveHint":false}}]}
+~~~
+
+From a source checkout with its normal build completed:
+
+~~~powershell
+node bin/godprompt-proof.mjs mcp-contracts --snapshot tools-list.json
+~~~
+
+With a package release that includes the command, use `godprompt-proof mcp-contracts --snapshot tools-list.json`. The CLI also accepts the successful JSON-RPC response envelope (`jsonrpc: "2.0"`, `id`, `result`). It maps the native `inputSchema`, `outputSchema`, and four behavior hints into the same bounded reviewer. Other tool metadata is not reviewed. Findings use **one-based positions** in the supplied inventory; the example flags the contradictory read-only/destructive hints and unconstrained path. Review the matching entry and fix the contract or investigate actual behavior.
+
+The input must be an ordinary JSON file no larger than 256 KiB, containing 1-40 tools and no `nextCursor`. If your client returns multiple pages, collect them using its authorized pagination workflow and construct a complete native `tools/list` result within these limits; never discard an outstanding cursor or silently truncate the list. This command rejects partial/unsupported input, does not call the MCP server, execute any listed tools, send data to a hosted reviewer, or write feedback. The findings contain no raw schemas or descriptions; keep the original snapshot private. Hints are not full JSON Schema validation, a security verdict, or independently verified server behavior. A `truncated` result means the review did not cover all applicable findings or schema entries.
