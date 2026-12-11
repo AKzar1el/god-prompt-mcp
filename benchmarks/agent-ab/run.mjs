@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /** Paired coding-agent comparison protocol. No agent invocation, network, or grading is performed. */
-import { readFile } from "node:fs/promises";
+import { lstat, open, readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
-import { resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const fail = (message) => { throw new Error(message); };
@@ -70,6 +70,54 @@ export function createResultsTemplate(raw, seed = "godprompt-p5-v1") {
     suite_id:plan.suite_id,plan_hash:plan.plan_hash,
     trials:plan.trials.map(({task_id,revision})=>({task_id,revision,
       baseline:arm(revision),candidate:arm(revision)})),
+  };
+}
+
+// Only the shipped fixture layout is fingerprinted; manifest paths and commands are never followed.
+const fingerprintFiles=["microtasks/broken.mjs","microtasks/checks.test.mjs","run.mjs","suite.json"];
+const fingerprintFileLimit=256*1024;
+async function readFingerprintFile(path) {
+  const before=await lstat(path);
+  if(!before.isFile()||before.nlink!==1||before.size>fingerprintFileLimit)
+    fail("Fingerprint inputs must be ordinary unlinked files of at most 256 KiB");
+  const handle=await open(path,"r");
+  try {
+    const info=await handle.stat();
+    if(!info.isFile()||info.nlink!==1||info.dev!==before.dev||info.ino!==before.ino||info.size!==before.size)
+      fail("Fingerprint input changed while opening");
+    const buffer=Buffer.alloc(info.size+1);
+    let offset=0;
+    while(offset<buffer.length) {
+      const {bytesRead}=await handle.read(buffer,offset,buffer.length-offset,offset);
+      if(!bytesRead) break;
+      offset+=bytesRead;
+    }
+    const after=await handle.stat();
+    if(offset!==info.size||after.size!==info.size||after.mtimeMs!==info.mtimeMs||after.ctimeMs!==info.ctimeMs)
+      fail("Fingerprint input changed while reading");
+    return buffer.subarray(0,offset);
+  } finally { await handle.close(); }
+}
+export async function captureFixtureFingerprint(suitePath,seed="godprompt-p5-v1") {
+  if(typeof suitePath!=="string"||basename(suitePath)!=="suite.json")
+    fail("Fingerprint requires the shipped suite.json layout");
+  const root=dirname(resolve(suitePath));
+  for(const path of [root,join(root,"microtasks")]) {
+    if(!(await lstat(path)).isDirectory()) fail("Fingerprint requires ordinary fixture directories");
+  }
+  const files=[];
+  let suite;
+  for(const path of fingerprintFiles) {
+    const content=await readFingerprintFile(join(root,path));
+    if(path==="suite.json") suite=JSON.parse(content.toString("utf8"));
+    files.push({path,bytes:content.length,sha256:digest(content)});
+  }
+  const plan=planComparison(suite,seed);
+  return {
+    status:"LOCAL_FIXTURE_FINGERPRINT",schema_version:1,suite_id:plan.suite_id,
+    plan_hash:plan.plan_hash,seed,fixture_hash:digest(JSON.stringify(files)),files,
+    independently_verified:false,causal_productivity_gain_claimed:false,
+    warning:"Exact local bytes of the four listed files only; not an atomic snapshot, authenticated source revision, agent run, or grading receipt.",
   };
 }
 const armFields = [
@@ -191,7 +239,11 @@ export function scoreComparison(raw, suite, seed="godprompt-p5-v1") {
   };
 }
 async function main(argv) {
-  if(argv.length<2) fail("Usage: node benchmarks/agent-ab/run.mjs plan|template suite.json [seed] | check|score suite.json results.json [seed]");
+  if(argv.length<2) fail("Usage: node benchmarks/agent-ab/run.mjs plan|template|fingerprint suite.json [seed] | check|score suite.json results.json [seed]");
+  if(argv[0]==="fingerprint") {
+    if(argv.length>3) fail("Fingerprint accepts suite.json and an optional seed");
+    return captureFixtureFingerprint(argv[1],argv[2]??"godprompt-p5-v1");
+  }
   const mode=argv[0],suite=await readJson(argv[1]);
   if(mode==="plan") return planComparison(suite,argv[2]??"godprompt-p5-v1");
   if(mode==="template") return createResultsTemplate(suite,argv[2]??"godprompt-p5-v1");

@@ -235,6 +235,71 @@ test("A/B runner rejects small or unpinned suites",()=>{
   assert.throws(()=>planComparison({suite_id:"bad",tasks:[...suite.tasks,{task_id:"../etc/passwd",revision:"rev",test_command:"test"}]}),/Every task/);
 });
 
+test("A/B fixture fingerprint binds exact baseline, grader, manifest and runner bytes",async()=>{
+  const {createHash}=await import("node:crypto");
+  const {mkdtemp,mkdir,readFile,writeFile,unlink,rmdir,link}=await import("node:fs/promises");
+  const {tmpdir}=await import("node:os");
+  const {join}=await import("node:path");
+  const source=new URL("../benchmarks/agent-ab/",import.meta.url);
+  const files=["microtasks/broken.mjs","microtasks/checks.test.mjs","run.mjs","suite.json"];
+  const dir=await mkdtemp(join(tmpdir(),"godprompt-ab-fingerprint-"));
+  const manifest=join(dir,"suite.json");
+  try {
+    await mkdir(join(dir,"microtasks"));
+    for(const file of files) await writeFile(join(dir,file),await readFile(new URL(file,source)),{flag:"wx"});
+    const original=await benchmark.captureFixtureFingerprint(manifest,"fixed-seed");
+    assert.deepEqual(original,await benchmark.captureFixtureFingerprint(manifest,"fixed-seed"));
+    assert.equal(original.plan_hash,planComparison(JSON.parse(await readFile(manifest,"utf8")),"fixed-seed").plan_hash);
+    assert.deepEqual(original.files.map(x=>x.path),files);
+    for(const {path,sha256,bytes} of original.files) {
+      const content=await readFile(join(dir,path));
+      assert.equal(sha256,createHash("sha256").update(content).digest("hex"));
+      assert.equal(bytes,content.length);
+    }
+    const anotherSeed=await benchmark.captureFixtureFingerprint(manifest,"other-seed");
+    assert.equal(anotherSeed.fixture_hash,original.fixture_hash);
+    assert.notEqual(anotherSeed.plan_hash,original.plan_hash);
+    for(const file of ["microtasks/broken.mjs","microtasks/checks.test.mjs","run.mjs"]) {
+      const content=await readFile(join(dir,file));
+      await writeFile(join(dir,file),Buffer.concat([content,Buffer.from("\n// Changed fixture\n")]));
+      const changed=await benchmark.captureFixtureFingerprint(manifest,"fixed-seed");
+      assert.notEqual(changed.fixture_hash,original.fixture_hash,file);
+      assert.equal(changed.plan_hash,original.plan_hash,file);
+      await writeFile(join(dir,file),content);
+    }
+    const suiteBytes=await readFile(manifest);
+    await writeFile(manifest,Buffer.concat([suiteBytes,Buffer.from("\n ")]));
+    const reformatted=await benchmark.captureFixtureFingerprint(manifest,"fixed-seed");
+    assert.notEqual(reformatted.fixture_hash,original.fixture_hash);
+    assert.equal(reformatted.plan_hash,original.plan_hash);
+    await writeFile(manifest,suiteBytes);
+    await writeFile(join(dir,"microtasks/checks.test.mjs"),Buffer.alloc(256*1024+1));
+    await assert.rejects(benchmark.captureFixtureFingerprint(manifest,"fixed-seed"),/at most 256 KiB/);
+    await unlink(join(dir,"microtasks/checks.test.mjs"));
+    await assert.rejects(benchmark.captureFixtureFingerprint(manifest,"fixed-seed"));
+    await link(join(dir,"microtasks/broken.mjs"),join(dir,"microtasks/checks.test.mjs"));
+    await assert.rejects(benchmark.captureFixtureFingerprint(manifest,"fixed-seed"),/ordinary/);
+    assert.equal(original.independently_verified,false);
+    assert.equal(original.causal_productivity_gain_claimed,false);
+  } finally {
+    for(const file of files) await unlink(join(dir,file)).catch(e=>{if(e.code!=="ENOENT")throw e;});
+    await rmdir(join(dir,"microtasks"));
+    await rmdir(dir);
+  }
+});
+
+test("A/B fingerprint CLI emits a reproducible manifest without running graders",async()=>{
+  const {spawnSync}=await import("node:child_process");
+  const {fileURLToPath}=await import("node:url");
+  const runner=fileURLToPath(new URL("../benchmarks/agent-ab/run.mjs",import.meta.url));
+  const manifest=fileURLToPath(new URL("../benchmarks/agent-ab/suite.json",import.meta.url));
+  const result=spawnSync(process.execPath,[runner,"fingerprint",manifest,"fixed-seed"],{
+    encoding:"utf8",timeout:10000,windowsHide:true,maxBuffer:512*1024,
+  });
+  assert.equal(result.status,0,result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout),await benchmark.captureFixtureFingerprint(manifest,"fixed-seed"));
+});
+
 test("P5 original microtask suite contains twelve independently failing baseline graders",async()=>{
   const { readFile }=await import("node:fs/promises");
   const { spawnSync }=await import("node:child_process");
