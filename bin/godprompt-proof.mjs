@@ -67,7 +67,7 @@ async function readMcpContractSnapshot(filename) {
 }
 
 const isMcpSnapshotRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
-function reviewMcpContractSnapshot(snapshot) {
+function parseMcpContractSnapshot(snapshot, requireExactName = false) {
   const invalidEnvelope = () => fail("Expected a successful native tools/list result or JSON-RPC response");
   if (!isMcpSnapshotRecord(snapshot)) invalidEnvelope();
   let result = snapshot;
@@ -81,7 +81,7 @@ function reviewMcpContractSnapshot(snapshot) {
     fail("Supply one complete tools/list inventory; paginated snapshots are not supported");
   }
   if (result.tools.length < 1 || result.tools.length > 40) fail("MCP contract snapshot must contain 1 to 40 tools");
-  const tools = result.tools.map((tool, i) => {
+  return result.tools.map((tool, i) => {
     const malformed = () => fail(`Malformed or unsupported native tool contract at position ${i + 1}`);
     if (!isMcpSnapshotRecord(tool) || Object.hasOwn(tool, "input_schema") || Object.hasOwn(tool, "output_schema")) malformed();
     const normalized = { name: tool.name, description: tool.description,
@@ -95,10 +95,69 @@ function reviewMcpContractSnapshot(snapshot) {
       if (Object.keys(annotations).length) normalized.annotations = annotations;
     }
     const parsed = McpContractAuditSchema.safeParse({ tools: [normalized] });
-    if (!parsed.success) malformed();
+    if (!parsed.success || (requireExactName && tool.name !== parsed.data.tools[0].name)) malformed();
     return parsed.data.tools[0];
   });
-  return reviewMcpToolContracts(tools);
+}
+
+const contractFields = [
+  ["description", "description"], ["input_schema", "inputSchema"],
+  ["output_schema", "outputSchema"], ["annotations", "annotations"],
+];
+
+// JSON object key order is irrelevant; array order is deliberately retained.
+// Use an explicit stack so a deeply nested but size-bounded schema cannot overflow recursion.
+function sameContractValue(left, right) {
+  const pending = [[left, right]];
+  while (pending.length) {
+    const [a, b] = pending.pop();
+    if (a === b) continue;
+    if (a === null || b === null || typeof a !== "object" || typeof b !== "object" ||
+        Array.isArray(a) !== Array.isArray(b)) return false;
+    const keys = Object.keys(a);
+    if (keys.length !== Object.keys(b).length) return false;
+    for (const key of keys) {
+      if (!Object.hasOwn(b, key)) return false;
+      pending.push([a[key], b[key]]);
+    }
+  }
+  return true;
+}
+
+function compareMcpContractSnapshots(baseline, current) {
+  const index = (snapshot, label) => {
+    const tools = parseMcpContractSnapshot(snapshot, true);
+    const byName = new Map();
+    for (const [i, tool] of tools.entries()) {
+      if (byName.has(tool.name)) fail(`Duplicate tool name in ${label} inventory at position ${i + 1}`);
+      byName.set(tool.name, { tool, position: i + 1 });
+    }
+    return byName;
+  };
+  const before = index(baseline, "baseline");
+  const after = index(current, "current");
+  const added = [], removed = [], changed = [];
+  for (const [name, entry] of before) {
+    const next = after.get(name);
+    if (!next) {
+      removed.push({ baseline_tool_index: entry.position });
+      continue;
+    }
+    const fields = contractFields.filter(([key]) => !sameContractValue(entry.tool[key], next.tool[key]))
+      .map(([, label]) => label);
+    if (fields.length) changed.push({ baseline_tool_index: entry.position, current_tool_index: next.position, fields });
+  }
+  for (const [name, entry] of after) {
+    if (!before.has(name)) added.push({ current_tool_index: entry.position });
+  }
+  return {
+    baseline_tools: before.size, current_tools: after.size,
+    matched_tools: before.size - removed.length,
+    identical_within_scope: added.length + removed.length + changed.length === 0,
+    compared_fields: contractFields.map(([, label]) => label), added, removed, changed,
+    independently_verified: false,
+    warning: "Caller-supplied snapshots only. Structural differences are not compatibility or live server behavior verdicts. Other tool metadata is not compared.",
+  };
 }
 function makeBundle(adapter, contract, changedFiles, checks, gaps, provenance) {
   return {
@@ -616,7 +675,7 @@ export async function localWorkflow(project, {
     warning: "Version tracks a deterministic preview, not an approved rule set. Repeated self-reports are not independent evidence, and no policy is automatically applied.",
   };
 }
-const PROOF_USAGE = "Usage: godprompt-proof github|github-snapshot|codexify|pack|review|mcp-contracts|learn|learn-review|lessons|metrics|workflow [--name value ...]";
+const PROOF_USAGE = "Usage: godprompt-proof github|github-snapshot|codexify|pack|review|mcp-contracts|mcp-contract-diff|learn|learn-review|lessons|metrics|workflow [--name value ...]";
 const PROOF_HELP = [
   "GodPrompt proof bridge (optional local CLI; Node.js 22+)",
   PROOF_USAGE,
@@ -628,6 +687,7 @@ const PROOF_HELP = [
   "  pack            Create an offline caller-supplied proof bundle",
   "  review          Assess an unverified v1 evidence bundle locally (no network)",
   "  mcp-contracts   Review a native tools/list JSON snapshot offline (--snapshot file)",
+  "  mcp-contract-diff Compare two native tools/list JSON snapshots offline (--baseline file --snapshot file)",
   "",
   "Local feedback commands:",
   "  learn-review    Save generic HOLD lessons from a reviewed report",
@@ -649,6 +709,7 @@ function parseOptions(argv) {
     codexify: ["contract", "export"],
     review: ["bundle", "contract", "export"],
     "mcp-contracts": ["snapshot"],
+    "mcp-contract-diff": ["baseline", "snapshot"],
     pack: ["contract","repo","sha","map","pr","snapshot","codexify"],
     learn: ["project", "outcome", "pattern", "lesson", "verified"],
     lessons: ["project"],
@@ -675,7 +736,11 @@ export async function cli(argv = process.argv.slice(2)) {
   if (command === "help") return PROOF_HELP;
   if (command === "mcp-contracts") {
     if (!opts.snapshot) fail("mcp-contracts requires --snapshot");
-    return reviewMcpContractSnapshot(await readMcpContractSnapshot(opts.snapshot));
+    return reviewMcpToolContracts(parseMcpContractSnapshot(await readMcpContractSnapshot(opts.snapshot)));
+  }
+  if (command === "mcp-contract-diff") {
+    if (!opts.baseline || !opts.snapshot) fail("mcp-contract-diff requires --baseline --snapshot");
+    return compareMcpContractSnapshots(await readMcpContractSnapshot(opts.baseline), await readMcpContractSnapshot(opts.snapshot));
   }
   if (command === "github") {
     if (!opts.repo || !opts.sha || !opts.contract) fail("github requires --repo --sha --contract");

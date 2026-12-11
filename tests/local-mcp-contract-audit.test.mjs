@@ -88,3 +88,66 @@ test("offline contract audit executable emits JSON and advertises the command", 
   });
   assert.match(await cli(["--help"]), /mcp-contracts/);
 });
+
+test("offline contract diff maps reordered tools and changed fields without exposing catalog content", async () => {
+  const baseline = { tools: [nativeTools[0], nativeTools[1], { name: privateMarker, inputSchema: { type: "object" } }] };
+  const current = { jsonrpc: "2.0", id: 2, result: { tools: [
+    { ...nativeTools[1], inputSchema: { properties: {}, type: "object" }, description: privateMarker },
+    { ...nativeTools[0], outputSchema: undefined, annotations: { readOnlyHint: false }, title: "different title" },
+    { name: "new_" + privateMarker, inputSchema: { type: "object" } },
+  ] } };
+  await withSnapshot(baseline, before => withSnapshot(current, async after => {
+    const report = await cli(["mcp-contract-diff", "--baseline", before, "--snapshot", after]);
+    assert.equal(report.identical_within_scope, false);
+    assert.equal(report.baseline_tools, 3);
+    assert.equal(report.current_tools, 3);
+    assert.equal(report.matched_tools, 2);
+    assert.deepEqual(report.added, [{ current_tool_index: 3 }]);
+    assert.deepEqual(report.removed, [{ baseline_tool_index: 3 }]);
+    assert.deepEqual(report.changed, [
+      { baseline_tool_index: 1, current_tool_index: 2, fields: ["outputSchema", "annotations"] },
+      { baseline_tool_index: 2, current_tool_index: 1, fields: ["description", "inputSchema"] },
+    ]);
+    assert.equal(report.independently_verified, false);
+    assert.doesNotMatch(JSON.stringify(report), /PRIVATE_SCHEMA_CANARY/);
+    const entry = fileURLToPath(new URL("../bin/godprompt-proof.mjs", import.meta.url));
+    const result = spawnSync(process.execPath, [entry, "mcp-contract-diff", "--baseline", before, "--snapshot", after], {
+      encoding: "utf8", timeout: 10000, windowsHide: true,
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), report);
+    assert.equal(result.stderr, "");
+  }));
+});
+
+test("offline contract diff ignores object and inventory order but preserves array order and rejects ambiguity", async () => {
+  const tool = { name: "lookup", inputSchema: { type: "object", required: ["a", "b"], properties: { a: {}, b: {} } } };
+  const reordered = { ...tool, inputSchema: { properties: { b: {}, a: {} }, required: ["a", "b"], type: "object" }, _meta: { privateMarker } };
+  await withSnapshot({ tools: [tool, nativeTools[1]] }, before => withSnapshot({ tools: [nativeTools[1], reordered] }, async after => {
+    const report = await cli(["mcp-contract-diff", "--baseline", before, "--snapshot", after]);
+    assert.equal(report.identical_within_scope, true);
+    assert.deepEqual(report.changed, []);
+  }));
+  await withSnapshot({ tools: [tool] }, before => withSnapshot({ tools: [{ ...reordered, inputSchema: { ...reordered.inputSchema, required: ["b", "a"] } }] }, async after => {
+    const report = await cli(["mcp-contract-diff", "--baseline", before, "--snapshot", after]);
+    assert.deepEqual(report.changed, [{ baseline_tool_index: 1, current_tool_index: 1, fields: ["inputSchema"] }]);
+  }));
+  for (const [invalid, message] of [
+    [{ tools: [tool, tool] }, /Duplicate tool name/],
+    [{ tools: [{ ...tool, name: " lookup " }] }, /position 1/],
+    [{ tools: [tool], nextCursor: privateMarker }, /complete tools\/list/],
+    [{ tools: [{ ...tool, inputSchema: privateMarker }] }, /position 1/],
+  ]) {
+    await withSnapshot({ tools: [tool] }, valid => withSnapshot(invalid, async other => {
+      for (const [before, after] of [[valid, other], [other, valid]]) {
+        await assert.rejects(cli(["mcp-contract-diff", "--baseline", before, "--snapshot", after]), error => {
+          assert.match(error.message, message);
+          assert.doesNotMatch(error.message, /PRIVATE_SCHEMA_CANARY/);
+          return true;
+        });
+      }
+    }));
+  }
+  assert.match(await cli(["--help"]), /mcp-contract-diff/);
+  await assert.rejects(cli(["mcp-contract-diff", "--snapshot", "missing.json"]), /requires --baseline --snapshot/);
+});
