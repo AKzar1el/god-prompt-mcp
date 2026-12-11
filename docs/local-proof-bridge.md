@@ -232,3 +232,11 @@ node bin/godprompt-proof.mjs mcp-contract-diff --baseline before.json --snapshot
 The comparison matches exact tool names internally and rejects duplicate names in either inventory. Both files must satisfy the same size, completeness and contract-shape limits as the audit command. `added` and `removed` refer to positions in the corresponding catalog; `changed` includes both positions and changed field names (`description`, `inputSchema`, `outputSchema`, or the four supported behavior annotations). Tool order and JSON object key order do not affect matching; array order is preserved. Neither names nor raw contract values are included in the report. An `identical_within_scope` result applies only to these compared fields, not other metadata such as titles, icons, or `_meta`.
 
 Use the indexed changes to inspect the original private exports, then run `mcp-contracts` on the candidate independently for design hints. A structural difference is not necessarily a breaking change, and structural equality is not proof of compatibility or live server behavior. Both commands are local and read-only; neither calls the tools or approves a release.
+
+For a CI step that requires explicit review of any catalog drift, opt in to an exit-code gate:
+
+~~~powershell
+node bin/godprompt-proof.mjs mcp-contract-diff --baseline before.json --snapshot after.json --fail-on-drift true
+~~~
+
+Exit `0` means the compared fields are unchanged; exit `2` means a valid comparison found structural drift, with the same JSON report on stdout. Exit `1` means the command or input was invalid and the error is on stderr. Without the option (or with `--fail-on-drift false`), a valid comparison exits `0` regardless of drift. This is a conservative structural review gate, not a compatibility or release-approval test; even an intentional additive change can trigger it.
