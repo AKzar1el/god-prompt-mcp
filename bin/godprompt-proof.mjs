@@ -10,6 +10,7 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { reviewWorkEvidence } from "../dist/work-contract.js";
+import { McpContractAuditSchema, reviewMcpToolContracts } from "../dist/mcp-contract-audit.js";
 import {
   codexifyEvidence, validateWorkContractEnvelope, CODEXIFY_BUNDLE_SCHEMA,
 } from "../dist/codexify-evidence.js";
@@ -31,6 +32,73 @@ export async function readSmallJson(filename) {
   const bytes = await readFile(filename);
   if (bytes.length > MAX_JSON_BYTES) fail("Input JSON exceeds the 256 KiB limit");
   return JSON.parse(bytes.toString("utf8"));
+}
+
+// Read only the caller's explicit snapshot, without unbounded allocation or path/JSON echo.
+async function readMcpContractSnapshot(filename) {
+  const before = await lstat(filename).catch(() => fail("Cannot read MCP contract snapshot"));
+  if (!before.isFile()) fail("MCP contract snapshot must be an ordinary file");
+  if (before.size > MAX_JSON_BYTES) fail("MCP contract snapshot exceeds the 256 KiB limit");
+  const handle = await open(filename, constants.O_RDONLY | (constants.O_NOFOLLOW || 0))
+    .catch(() => fail("Cannot open MCP contract snapshot"));
+  let bytes;
+  try {
+    const info = await handle.stat();
+    if (!info.isFile() || info.dev !== before.dev || info.ino !== before.ino || info.size !== before.size) {
+      fail("MCP contract snapshot changed while opening");
+    }
+    bytes = Buffer.alloc(info.size + 1);
+    let offset = 0;
+    while (offset < bytes.length) {
+      const { bytesRead } = await handle.read(bytes, offset, bytes.length - offset, offset);
+      if (!bytesRead) break;
+      offset += bytesRead;
+    }
+    const after = await handle.stat();
+    if (offset !== info.size || after.size !== info.size || after.mtimeMs !== info.mtimeMs || after.ctimeMs !== info.ctimeMs) {
+      fail("MCP contract snapshot changed while reading");
+    }
+    bytes = bytes.subarray(0, offset);
+  } finally {
+    await handle.close();
+  }
+  try { return JSON.parse(bytes.toString("utf8")); }
+  catch { fail("MCP contract snapshot must contain valid JSON"); }
+}
+
+const isMcpSnapshotRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
+function reviewMcpContractSnapshot(snapshot) {
+  const invalidEnvelope = () => fail("Expected a successful native tools/list result or JSON-RPC response");
+  if (!isMcpSnapshotRecord(snapshot)) invalidEnvelope();
+  let result = snapshot;
+  if (["jsonrpc", "result", "error"].some(key => Object.hasOwn(snapshot, key))) {
+    if (snapshot.jsonrpc !== "2.0" || Object.hasOwn(snapshot, "error") || Object.hasOwn(snapshot, "tools") ||
+        !["string", "number"].includes(typeof snapshot.id) || !isMcpSnapshotRecord(snapshot.result)) invalidEnvelope();
+    result = snapshot.result;
+  }
+  if (!Array.isArray(result.tools)) invalidEnvelope();
+  if (Object.hasOwn(result, "nextCursor") || (result !== snapshot && Object.hasOwn(snapshot, "nextCursor"))) {
+    fail("Supply one complete tools/list inventory; paginated snapshots are not supported");
+  }
+  if (result.tools.length < 1 || result.tools.length > 40) fail("MCP contract snapshot must contain 1 to 40 tools");
+  const tools = result.tools.map((tool, i) => {
+    const malformed = () => fail(`Malformed or unsupported native tool contract at position ${i + 1}`);
+    if (!isMcpSnapshotRecord(tool) || Object.hasOwn(tool, "input_schema") || Object.hasOwn(tool, "output_schema")) malformed();
+    const normalized = { name: tool.name, description: tool.description,
+      input_schema: tool.inputSchema, output_schema: tool.outputSchema };
+    if (Object.hasOwn(tool, "annotations")) {
+      if (!isMcpSnapshotRecord(tool.annotations)) malformed();
+      const annotations = {};
+      for (const key of ["readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"]) {
+        if (Object.hasOwn(tool.annotations, key)) annotations[key] = tool.annotations[key];
+      }
+      if (Object.keys(annotations).length) normalized.annotations = annotations;
+    }
+    const parsed = McpContractAuditSchema.safeParse({ tools: [normalized] });
+    if (!parsed.success) malformed();
+    return parsed.data.tools[0];
+  });
+  return reviewMcpToolContracts(tools);
 }
 function makeBundle(adapter, contract, changedFiles, checks, gaps, provenance) {
   return {
@@ -548,7 +616,7 @@ export async function localWorkflow(project, {
     warning: "Version tracks a deterministic preview, not an approved rule set. Repeated self-reports are not independent evidence, and no policy is automatically applied.",
   };
 }
-const PROOF_USAGE = "Usage: godprompt-proof github|github-snapshot|codexify|pack|review|learn|learn-review|lessons|metrics|workflow [--name value ...]";
+const PROOF_USAGE = "Usage: godprompt-proof github|github-snapshot|codexify|pack|review|mcp-contracts|learn|learn-review|lessons|metrics|workflow [--name value ...]";
 const PROOF_HELP = [
   "GodPrompt proof bridge (optional local CLI; Node.js 22+)",
   PROOF_USAGE,
@@ -559,6 +627,7 @@ const PROOF_HELP = [
   "  codexify        Review a caller-supplied Codexify command export offline",
   "  pack            Create an offline caller-supplied proof bundle",
   "  review          Assess an unverified v1 evidence bundle locally (no network)",
+  "  mcp-contracts   Review a native tools/list JSON snapshot offline (--snapshot file)",
   "",
   "Local feedback commands:",
   "  learn-review    Save generic HOLD lessons from a reviewed report",
@@ -579,6 +648,7 @@ function parseOptions(argv) {
     "github-snapshot": ["repo", "sha", "contract", "map", "snapshot", "pr"],
     codexify: ["contract", "export"],
     review: ["bundle", "contract", "export"],
+    "mcp-contracts": ["snapshot"],
     pack: ["contract","repo","sha","map","pr","snapshot","codexify"],
     learn: ["project", "outcome", "pattern", "lesson", "verified"],
     lessons: ["project"],
@@ -603,6 +673,10 @@ function parseOptions(argv) {
 export async function cli(argv = process.argv.slice(2)) {
   const { command, opts } = parseOptions(argv);
   if (command === "help") return PROOF_HELP;
+  if (command === "mcp-contracts") {
+    if (!opts.snapshot) fail("mcp-contracts requires --snapshot");
+    return reviewMcpContractSnapshot(await readMcpContractSnapshot(opts.snapshot));
+  }
   if (command === "github") {
     if (!opts.repo || !opts.sha || !opts.contract) fail("github requires --repo --sha --contract");
     return githubEvidence({
