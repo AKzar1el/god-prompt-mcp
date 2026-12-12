@@ -142,6 +142,10 @@ test("offline impact handoff keeps the relevant transitive graph even beyond the
     assert.equal(handoff.scope.reachable_dependencies,2);
     assert.equal(handoff.scope.omitted_dependencies,0);
     assert.equal(handoff.limitations_present,false);
+    assert.deepEqual(handoff.candidate_tests,[
+      {test_file:"tests/entry.test.mjs",depth:2,via:"src/entry.ts"},
+    ]);
+    assert.equal(handoff.scope.omitted_candidate_tests,0);
     const traced=traceChangeImpact(ImpactSchema.parse(handoff.impact_input));
     assert.deepEqual(traced.affected_files.map(file=>file.path),["src/calc.ts","src/entry.ts","tests/entry.test.mjs"]);
     assert.equal(traced.tests_executed,0);
@@ -149,6 +153,27 @@ test("offline impact handoff keeps the relevant transitive graph even beyond the
     assert.equal(handoff.remote_transmission,false);
     assert.equal(handoff.independently_verified,false);
     assert.doesNotMatch(output,/PRIVATE_CANARY_NOT_EXPOSED/);
+  });
+});
+
+test("offline impact candidates are bounded, ordered and never represented as verified coverage",async()=>{
+  await inRepo(async root=>{
+    await mkdir(join(root,"tests"));
+    await writeFile(join(root,"changed.js"),"export const value=1;");
+    await writeFile(join(root,"tests","changed.test.js"),"export const value=1;");
+    for(let i=0;i<105;i++)await writeFile(join(root,"tests",String(i).padStart(3,"0")+".test.js"),"import '../changed.js';");
+    await writeFile(join(root,"tests","unrelated.test.js"),"export const unrelated=1;");
+    const r=await mapRepository({root,changed_files:["changed.js","tests/changed.test.js","tests/missing.test.js"],impact_input:true});
+    assert.equal(r.candidate_tests.length,100);
+    assert.deepEqual(r.candidate_tests[0],{test_file:"tests/changed.test.js",depth:0,via:null});
+    assert.deepEqual(r.candidate_tests[1],{test_file:"tests/000.test.js",depth:1,via:"changed.js"});
+    assert.equal(r.candidate_tests[99].test_file,"tests/098.test.js");
+    assert.equal(r.scope.omitted_candidate_tests,6);
+    assert.equal(r.limitations_present,true);
+    assert.ok(!r.candidate_tests.some(x=>x.test_file.includes("missing")||x.test_file.includes("unrelated")));
+    assert.equal(ImpactSchema.safeParse(r.impact_input).success,true);
+    assert.equal(traceChangeImpact(ImpactSchema.parse(r.impact_input)).recommended_tests.length,0);
+    assert.equal(r.independently_verified,false);
   });
 });
 

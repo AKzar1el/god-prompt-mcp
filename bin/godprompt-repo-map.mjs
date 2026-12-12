@@ -9,7 +9,9 @@ const ID=/^[A-Za-z0-9_./-]{1,240}$/;
 const LIMIT_FILES=700, LIMIT_PER_FILE=64*1024, LIMIT_TOTAL=3*1024*1024;
 // Match the existing trace_change_impact graph input and traversal bounds.
 const IMPACT_EDGE_LIMIT=250, IMPACT_FILE_LIMIT=150, IMPACT_DEPTH_LIMIT=6;
+const IMPACT_TEST_CANDIDATE_LIMIT=100;
 const bail=(msg)=>{throw new Error(msg)};
+const isTestFile=path=>/(?:^|\/)[^/]+\.(?:test|spec)\.[cm]?[jt]sx?$/.test(path);
 function safeRel(p) {
   return typeof p==="string" && ID.test(p) && !p.startsWith("/") &&
     p.split("/").every(segment=>segment.length>0&&segment!=="."&&segment!=="..") &&
@@ -56,7 +58,7 @@ function resolveImport(consumer, spec, available) {
   // Tests often import emitted dist/*.js while only src/*.ts exists locally.
   // Suggest a source link only for an exact matching test-file import.
   // This is a heuristic, NOT proof that the emitted artifact corresponds to source.
-  if(!/(?:^|\/)[^/]+\.(?:test|spec)\.[cm]?[jt]sx?$/.test(consumer) ||
+  if(!isTestFile(consumer) ||
      !base.startsWith("dist/"))return null;
   const sourceBase="src/"+base.slice("dist/".length);
   if(!safeRel(sourceBase))return null;
@@ -74,6 +76,7 @@ function impactHandoff(changes,dependencies,available,scan) {
   for(const edges of dependents.values())edges.sort((a,b)=>
     a.consumer<b.consumer?-1:a.consumer>b.consumer?1:0);
   const depths=new Map(changes.map(path=>[path,0]));
+  const via=new Map(changes.map(path=>[path,null]));
   const queue=[...changes], discoveryEdges=[], alternateEdges=[];
   // Keep breadth-first discovery edges ahead of alternate paths so a bounded
   // handoff prioritizes reaching affected files, not unrelated graph density.
@@ -85,17 +88,23 @@ function impactHandoff(changes,dependencies,available,scan) {
         alternateEdges.push(edge);
       }else{
         depths.set(edge.consumer,depth+1);
+        via.set(edge.consumer,dependency);
         queue.push(edge.consumer);
         discoveryEdges.push(edge);
       }
     }
   }
   const eligible=discoveryEdges.concat(alternateEdges);
+  // Candidates are local navigation hints, not caller-confirmed test coverage.
+  const candidates=[...depths].filter(([path])=>available.has(path)&&isTestFile(path))
+    .map(([test_file,depth])=>({test_file,depth,via:via.get(test_file)}))
+    .sort((a,b)=>a.depth-b.depth||(a.test_file<b.test_file?-1:a.test_file>b.test_file?1:0));
   const scope={
     max_dependency_depth:IMPACT_DEPTH_LIMIT,
     reachable_files:depths.size,
     reachable_dependencies:eligible.length,
     omitted_dependencies:Math.max(0,eligible.length-IMPACT_EDGE_LIMIT),
+    omitted_candidate_tests:Math.max(0,candidates.length-IMPACT_TEST_CANDIDATE_LIMIT),
     trace_file_limit_reached:depths.size>=IMPACT_FILE_LIMIT,
     deeper_dependents_present:queue.some(path=>depths.get(path)===IMPACT_DEPTH_LIMIT&&
       (dependents.get(path)??[]).some(edge=>!depths.has(edge.consumer))),
@@ -104,13 +113,14 @@ function impactHandoff(changes,dependencies,available,scan) {
   return {
     schema:"godprompt.local_impact_input.v1",
     impact_input:{changed_files:changes,dependencies:eligible.slice(0,IMPACT_EDGE_LIMIT)},
+    candidate_tests:candidates.slice(0,IMPACT_TEST_CANDIDATE_LIMIT),
     scope,
     scan:{...scan,unscanned_changed_files},
-    limitations_present:Boolean(scope.omitted_dependencies||scope.trace_file_limit_reached||
+    limitations_present:Boolean(scope.omitted_dependencies||scope.omitted_candidate_tests||scope.trace_file_limit_reached||
       scope.deeper_dependents_present||scan.unresolved_relative_imports||scan.skipped_files||
       scan.oversized_files||scan.skipped_links||unscanned_changed_files.length),
     remote_transmission:false,independently_verified:false,
-    warning:"Static import heuristics only. Review scan and scope limits before copying only impact_input into trace_change_impact. File paths may be private. No requirements, test coverage or execution receipts are inferred; no tools or tests are run.",
+    warning:"Static import heuristics only. Candidate tests are local navigation hints, not coverage mappings. Review scan and scope limits before copying only impact_input into trace_change_impact. File paths may be private. No requirements, test coverage or execution receipts are inferred; no tools or tests are run.",
   };
 }
 export async function mapRepository({root,changed_files=[],max_files=LIMIT_FILES,impact_input=false}={}) {
@@ -169,7 +179,7 @@ export async function mapRepository({root,changed_files=[],max_files=LIMIT_FILES
     }
     for(const target of [...edges].sort())dependencies.push({consumer:file.path,dependency:target});
     if(changes.includes(file.path))outputSymbols.push({path:file.path,exports:symbols(code)});
-    if(/(?:^|\/)[^/]+\.(?:test|spec)\.[cm]?[jt]sx?$/.test(file.path)){
+    if(isTestFile(file.path)){
       const relevant=[...edges].filter(x=>changes.includes(x));
       if(relevant.length)proposedTests.push({test_file:file.path,imports_changed_files:relevant});
     }
