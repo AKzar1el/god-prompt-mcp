@@ -120,6 +120,41 @@ export async function captureFixtureFingerprint(suitePath,seed="godprompt-p5-v1"
     warning:"Exact local bytes of the four listed files only; not an atomic snapshot, authenticated source revision, agent run, or grading receipt.",
   };
 }
+// Validate the saved observation, including its canonical aggregate, before comparing it.
+async function readBaselineFingerprint(path) {
+  if(typeof path!=="string") fail("An explicit baseline fingerprint path is required");
+  const raw=JSON.parse((await readFingerprintFile(resolve(path))).toString("utf8"));
+  const hash=v=>typeof v==="string"&&/^[0-9a-f]{64}$/.test(v);
+  if(raw?.status!=="LOCAL_FIXTURE_FINGERPRINT"||raw.schema_version!==1||
+      !safeID(raw.suite_id)||!safeID(raw.seed)||!hash(raw.plan_hash)||!hash(raw.fixture_hash)||
+      !Array.isArray(raw.files)||raw.files.length!==fingerprintFiles.length)
+    fail("Invalid baseline fingerprint");
+  const files=raw.files.map((file,index)=>{
+    if(file?.path!==fingerprintFiles[index]||!Number.isInteger(file.bytes)||file.bytes<0||
+        file.bytes>fingerprintFileLimit||!hash(file.sha256)) fail("Invalid baseline fingerprint file");
+    return {path:file.path,bytes:file.bytes,sha256:file.sha256};
+  });
+  if(digest(JSON.stringify(files))!==raw.fixture_hash) fail("Inconsistent baseline fingerprint aggregate");
+  return {suite_id:raw.suite_id,seed:raw.seed,plan_hash:raw.plan_hash,fixture_hash:raw.fixture_hash,files};
+}
+export async function checkFixtureFingerprint(suitePath,baselinePath,seed="godprompt-p5-v1") {
+  const baseline=await readBaselineFingerprint(baselinePath);
+  const current=await captureFixtureFingerprint(suitePath,seed);
+  const suite_matches=baseline.suite_id===current.suite_id;
+  const seed_matches=baseline.seed===current.seed;
+  const plan_matches=baseline.plan_hash===current.plan_hash;
+  const fixture_matches=baseline.fixture_hash===current.fixture_hash;
+  const changed_files=current.files.map((file,index)=>({path:file.path,
+    bytes_changed:file.bytes!==baseline.files[index].bytes,
+    digest_changed:file.sha256!==baseline.files[index].sha256,
+  })).filter(file=>file.bytes_changed||file.digest_changed);
+  const matches=suite_matches&&seed_matches&&plan_matches&&fixture_matches&&changed_files.length===0;
+  return {status:matches?"FIXTURE_FINGERPRINT_MATCH":"FIXTURE_FINGERPRINT_MISMATCH",schema_version:1,
+    matches,suite_matches,seed_matches,plan_matches,fixture_matches,changed_files,
+    independently_verified:false,causal_productivity_gain_claimed:false,
+    warning:"Compares a caller-supplied fingerprint with four local files; does not authenticate the baseline, verify the environment or run agents or graders.",
+  };
+}
 const armFields = [
   ["model",safeID,"model identifier"],
   ["environment",safeID,"environment identifier"],
@@ -239,10 +274,16 @@ export function scoreComparison(raw, suite, seed="godprompt-p5-v1") {
   };
 }
 async function main(argv) {
-  if(argv.length<2) fail("Usage: node benchmarks/agent-ab/run.mjs plan|template|fingerprint suite.json [seed] | check|score suite.json results.json [seed]");
+  if(argv.length<2) fail("Usage: node benchmarks/agent-ab/run.mjs plan|template|fingerprint suite.json [seed] | fingerprint-check suite.json baseline.json [seed] | check|score suite.json results.json [seed]");
   if(argv[0]==="fingerprint") {
     if(argv.length>3) fail("Fingerprint accepts suite.json and an optional seed");
     return captureFixtureFingerprint(argv[1],argv[2]??"godprompt-p5-v1");
+  }
+  if(argv[0]==="fingerprint-check") {
+    if(argv.length<3||argv.length>4) fail("Fingerprint check accepts suite.json, baseline.json and an optional seed");
+    const report=await checkFixtureFingerprint(argv[1],argv[2],argv[3]??"godprompt-p5-v1");
+    if(!report.matches) process.exitCode=2;
+    return report;
   }
   const mode=argv[0],suite=await readJson(argv[1]);
   if(mode==="plan") return planComparison(suite,argv[2]??"godprompt-p5-v1");

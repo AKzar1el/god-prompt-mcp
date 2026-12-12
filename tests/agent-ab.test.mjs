@@ -300,6 +300,67 @@ test("A/B fingerprint CLI emits a reproducible manifest without running graders"
   assert.deepEqual(JSON.parse(result.stdout),await benchmark.captureFixtureFingerprint(manifest,"fixed-seed"));
 });
 
+test("A/B fingerprint-check CLI verifies pristine copies and identifies fixture or plan drift",async()=>{
+  const {spawnSync}=await import("node:child_process");
+  const {fileURLToPath}=await import("node:url");
+  const {mkdtemp,mkdir,readFile,writeFile,unlink,rmdir}=await import("node:fs/promises");
+  const {tmpdir}=await import("node:os");
+  const {join}=await import("node:path");
+  const source=new URL("../benchmarks/agent-ab/",import.meta.url);
+  const runner=fileURLToPath(new URL("run.mjs",source));
+  const files=["microtasks/broken.mjs","microtasks/checks.test.mjs","run.mjs","suite.json"];
+  const dir=await mkdtemp(join(tmpdir(),"godprompt-ab-fingerprint-check-"));
+  const manifest=join(dir,"suite.json"), baselinePath=join(dir,"baseline.json");
+  const run=(seed="fixed-seed")=>spawnSync(process.execPath,[runner,"fingerprint-check",manifest,baselinePath,seed],{
+    encoding:"utf8",timeout:10000,windowsHide:true,maxBuffer:512*1024,
+  });
+  try {
+    await mkdir(join(dir,"microtasks"));
+    for(const file of files) await writeFile(join(dir,file),await readFile(new URL(file,source)),{flag:"wx"});
+    const baseline=await benchmark.captureFixtureFingerprint(manifest,"fixed-seed");
+    await writeFile(baselinePath,JSON.stringify(baseline),{flag:"wx"});
+    let result=run();
+    assert.equal(result.status,0,result.stderr);
+    let report=JSON.parse(result.stdout);
+    assert.equal(report.matches,true);
+    assert.deepEqual(report.changed_files,[]);
+    assert.equal(report.independently_verified,false);
+    assert.equal(report.causal_productivity_gain_claimed,false);
+    result=run("different-seed");
+    assert.equal(result.status,2,result.stderr);
+    report=JSON.parse(result.stdout);
+    assert.equal(report.plan_matches,false);
+    assert.equal(report.fixture_matches,true);
+    assert.deepEqual(report.changed_files,[]);
+    const grader=join(dir,"microtasks/checks.test.mjs");
+    await writeFile(grader,Buffer.concat([await readFile(grader),Buffer.from("\n// private-canary\n")]));
+    result=run();
+    assert.equal(result.status,2,result.stderr);
+    report=JSON.parse(result.stdout);
+    assert.equal(report.matches,false);
+    assert.equal(report.plan_matches,true);
+    assert.equal(report.fixture_matches,false);
+    assert.deepEqual(report.changed_files,[{path:"microtasks/checks.test.mjs",bytes_changed:true,digest_changed:true}]);
+    assert.ok(!result.stdout.includes("private-canary"));
+    assert.deepEqual(JSON.parse(await readFile(baselinePath,"utf8")),baseline);
+    for(const invalid of [
+      {...baseline,fixture_hash:"0".repeat(64)},
+      {...baseline,files:baseline.files.slice(1)},
+      {...baseline,files:[{...baseline.files[0],path:"../private-canary"},...baseline.files.slice(1)]},
+    ]) {
+      await writeFile(baselinePath,JSON.stringify(invalid));
+      result=run();
+      assert.equal(result.status,1,result.stderr);
+      assert.equal(result.stdout,"");
+      assert.ok(!result.stderr.includes("private-canary"));
+    }
+  } finally {
+    for(const file of [...files,"baseline.json"]) await unlink(join(dir,file)).catch(e=>{if(e.code!=="ENOENT")throw e;});
+    await rmdir(join(dir,"microtasks"));
+    await rmdir(dir);
+  }
+});
+
 test("P5 original microtask suite contains twelve independently failing baseline graders",async()=>{
   const { readFile }=await import("node:fs/promises");
   const { spawnSync }=await import("node:child_process");
