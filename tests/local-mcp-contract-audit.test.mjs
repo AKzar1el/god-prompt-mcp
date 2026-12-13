@@ -180,3 +180,59 @@ test("offline contract drift gate distinguishes invalid input from a valid chang
     }
   }));
 });
+
+test("opt-in contract audit delta distinguishes introduced and no-longer-reported hints across reordered catalogs", async () => {
+  const deleted = { ...nativeTools[0], inputSchema: { type: "object", properties: { path: { type: "string", maxLength: 80 } } } };
+  const updated = { ...deleted, inputSchema: nativeTools[0].inputSchema, annotations: { readOnlyHint: false, destructiveHint: true } };
+  const added = { name: privateMarker, inputSchema: { type: "object" } };
+  const removed = { name: "remove_old", description: "Removes an old resource from the supplied data.", inputSchema: { type: "object" } };
+  await withSnapshot({ tools: [deleted, nativeTools[1], removed] }, before =>
+    withSnapshot({ tools: [nativeTools[1], updated, added] }, async after => {
+      const args = ["mcp-contract-diff", "--baseline", before, "--snapshot", after];
+      const structural = await cli(args);
+      assert.equal(Object.hasOwn(structural, "audit_delta"), false);
+      assert.deepEqual(await cli([...args, "--audit-delta", "false"]), structural);
+      const report = await cli([...args, "--audit-delta", "true"]);
+      const { audit_delta: delta, ...base } = report;
+      assert.deepEqual(base, structural);
+      assert.equal(delta.truncated, false);
+      assert.equal(delta.reviewed_changed_tools, 1);
+      assert.equal(delta.reviewed_added_tools, 1);
+      assert.ok(delta.introduced.some(x => x.baseline_tool_index === 1 && x.current_tool_index === 2 && x.code === "UNBOUNDED_SENSITIVE_ARGUMENT"));
+      assert.ok(delta.introduced.some(x => x.baseline_tool_index === null && x.current_tool_index === 3 && x.code === "MISSING_BEHAVIOR_ANNOTATIONS"));
+      assert.deepEqual(delta.no_longer_reported.map(x => [x.baseline_tool_index, x.current_tool_index, x.code]), [
+        [1, 2, "READONLY_BEHAVIOR_CONTRADICTION"], [1, 2, "DESTRUCTIVE_BEHAVIOR_CONTRADICTION"],
+      ]);
+      assert.doesNotMatch(JSON.stringify(report), /PRIVATE_SCHEMA_CANARY|remove_old|delete_file/);
+      const entry = fileURLToPath(new URL("../bin/godprompt-proof.mjs", import.meta.url));
+      const result = spawnSync(process.execPath, [entry, ...args, "--audit-delta", "true", "--fail-on-drift", "true"], {
+        encoding: "utf8", timeout: 10000, windowsHide: true,
+      });
+      assert.equal(result.status, 2, result.stderr);
+      assert.deepEqual(JSON.parse(result.stdout), report);
+      await assert.rejects(cli([...args, "--audit-delta", "yes"]), /--audit-delta accepts true or false/);
+    }));
+});
+
+test("opt-in audit delta does not infer a resolved hint from a coverage-limited comparison and caps output", async () => {
+  const large = { ...nativeTools[0], inputSchema: { type: "object", properties: Object.fromEntries(Array.from({ length: 36 }, (_, i) => [`field_${i}`, { type: "string" }])) } };
+  const bounded = { ...nativeTools[0], annotations: { readOnlyHint: false, destructiveHint: true } };
+  await withSnapshot({ tools: [large] }, before => withSnapshot({ tools: [bounded] }, async after => {
+    const { audit_delta: delta } = await cli(["mcp-contract-diff", "--baseline", before, "--snapshot", after, "--audit-delta", "true"]);
+    assert.equal(delta.truncated, true);
+    assert.deepEqual(delta.limited_tools, [{ baseline_tool_index: 1, current_tool_index: 1, baseline_truncated: true, current_truncated: false }]);
+    assert.deepEqual(delta.introduced, []);
+    assert.deepEqual(delta.no_longer_reported, []);
+  }));
+  const candidates = Array.from({ length: 39 }, (_, i) => ({ name: `delete_${i}`, annotations: { readOnlyHint: true, destructiveHint: false } }));
+  await withSnapshot({ tools: [bounded] }, before => withSnapshot({ tools: [bounded, ...candidates] }, async after => {
+    const { audit_delta: delta } = await cli(["mcp-contract-diff", "--baseline", before, "--snapshot", after, "--audit-delta", "true"]);
+    assert.equal(delta.truncated, true);
+    assert.equal(delta.reviewed_added_tools, 39);
+    assert.equal(delta.introduced.length, 80);
+    assert.ok(delta.omitted_introduced > 0);
+    assert.equal(delta.introduced.filter(x => x.severity === "high").length, 78);
+    assert.deepEqual(delta.no_longer_reported, []);
+  }));
+  assert.match(await cli(["mcp-contract-diff", "--help"]), /--audit-delta true/);
+});
