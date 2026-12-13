@@ -256,6 +256,8 @@ export async function githubEvidence({ repo, sha, contract, mapping = {}, pr = n
   if (pr !== null && (!Number.isInteger(pr) || pr < 1 || pr > 1000000)) fail("PR must be a positive integer");
   const files = [];
   let completeFiles = true;
+  let prFileCountExpected = null;
+  let prFileCountObserved = null;
   const recordFile = (entry) => {
     if (!entry || typeof entry.filename !== "string") fail("GitHub file list contains an invalid path");
     files.push(entry.filename);
@@ -277,10 +279,20 @@ export async function githubEvidence({ repo, sha, contract, mapping = {}, pr = n
     const pullUrl = base + "/pulls/" + pr;
     const before = await githubJson(pullUrl, fetchImpl);
     if (before.data.number !== pr || before.data.head?.sha !== sha) fail("GitHub PR head SHA mismatch");
+    const validCount = count => Number.isSafeInteger(count) && count >= 0;
+    prFileCountExpected = validCount(before.data.changed_files) ? before.data.changed_files : null;
+    const seenFilenames = new Set();
     for (let page = 1; page <= MAX_PAGES; page++) {
       const item = await githubJson(pullUrl + "/files?per_page=100&page=" + page, fetchImpl);
       if (!Array.isArray(item.data)) fail("GitHub PR files response malformed");
-      for (const entry of item.data) recordFile(entry);
+      for (const entry of item.data) {
+        recordFile(entry);
+        if (seenFilenames.has(entry.filename)) {
+          completeFiles = false;
+          gaps.push("PR_FILE_LIST_DUPLICATE");
+        }
+        seenFilenames.add(entry.filename);
+      }
       if (!item.hasNext) break;
       if (page === MAX_PAGES) {
         completeFiles = false;
@@ -289,6 +301,19 @@ export async function githubEvidence({ repo, sha, contract, mapping = {}, pr = n
     }
     const after = await githubJson(pullUrl, fetchImpl);
     if (after.data.number !== pr || after.data.head?.sha !== sha) fail("GitHub PR head moved while collecting evidence");
+    // Count unique current file entries, not the additional old paths retained for renames.
+    prFileCountObserved = seenFilenames.size;
+    if (prFileCountExpected === null || !validCount(after.data.changed_files)) {
+      completeFiles = false;
+      gaps.push("PR_FILE_COUNT_UNVERIFIED");
+    } else if (after.data.changed_files !== prFileCountExpected) {
+      completeFiles = false;
+      gaps.push("PR_FILE_COUNT_CHANGED");
+    }
+    if (prFileCountExpected !== null && prFileCountObserved !== prFileCountExpected) {
+      completeFiles = false;
+      gaps.push("PR_FILE_LIST_INCOMPLETE");
+    }
   }
   const runs = [];
   let completeRuns = true;
@@ -344,6 +369,7 @@ export async function githubEvidence({ repo, sha, contract, mapping = {}, pr = n
     commit_sha: sha,
     diff_scope: pr === null ? "single_commit" : "pull_request",
     pull_request_number: pr,
+    ...(pr === null ? {} : { pr_file_count_expected: prFileCountExpected, pr_file_count_observed: prFileCountObserved }),
     check_run_ids: ids,
     file_list_complete: completeFiles,
     check_run_list_complete: completeRuns,
