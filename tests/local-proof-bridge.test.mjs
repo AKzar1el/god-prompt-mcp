@@ -200,7 +200,7 @@ test("GitHub full-PR adapter pins the branch head and includes every PR file", a
   const fetchImpl = async (url) => {
     if (url.endsWith("/pulls/12")) {
       metadataRequests++;
-      return new Response(JSON.stringify({ number: 12, head: { sha: SHA } }), { status: 200 });
+      return new Response(JSON.stringify({ number: 12, head: { sha: SHA }, changed_files: 2 }), { status: 200 });
     }
     if (url.includes("/pulls/12/files?")) {
       return new Response(JSON.stringify([
@@ -227,6 +227,9 @@ test("GitHub full-PR adapter pins the branch head and includes every PR file", a
     "src/from-first-commit.ts", "tests/from-last-commit.test.ts",
   ]);
   assert.ok(!bundle.gaps.includes("SINGLE_COMMIT_DIFF_ONLY_NOT_FULL_PR"));
+  assert.equal(bundle.provenance.file_list_complete, true);
+  assert.equal(bundle.provenance.pr_file_count_expected, 2);
+  assert.equal(bundle.provenance.pr_file_count_observed, 2);
   await assert.rejects(githubEvidence({
     repo: "owner/repo", sha: SHA, pr: -5, contract: prepared, fetchImpl,
   }), /positive integer/);
@@ -250,6 +253,52 @@ test("GitHub PR adapter fails closed if head moves during collection", async () 
     repo: "owner/repo", sha: SHA, pr: 12, contract: prepared, fetchImpl,
   }), /head moved/);
 });
+test("GitHub full-PR evidence refuses incomplete or duplicate file inventories even with green checks", async () => {
+  const prepared = await contract();
+  const file = { filename: "src/parser.ts", status: "modified" };
+  const check_runs = { total_count: 1, check_runs: [{
+    id: 42, name: "verify (22)", head_sha: SHA, status: "completed", conclusion: "success",
+  }] };
+  for (const [changed_files, pr_files, gap] of [
+    [2, [file], "PR_FILE_LIST_INCOMPLETE"],
+    [2, [file, file], "PR_FILE_LIST_DUPLICATE"],
+    [undefined, [file], "PR_FILE_COUNT_UNVERIFIED"],
+    [-1, [file], "PR_FILE_COUNT_UNVERIFIED"],
+  ]) {
+    const snapshot = { complete: true, pull_request: { number: 12, head: { sha: SHA }, changed_files }, pr_files, check_runs };
+    const options = { repo: "owner/repo", sha: SHA, pr: 12, contract: prepared, mapping: { "VC-01": "verify (22)" } };
+    const fetchImpl = async (url) => new Response(JSON.stringify(url.includes("/check-runs?") ? check_runs :
+      url.includes("/files?") ? pr_files : snapshot.pull_request));
+    for (const bundle of [await githubEvidence({ ...options, fetchImpl }), await githubSnapshotEvidence({ ...options, snapshot })]) {
+      assert.equal(bundle.provenance.file_list_complete, false, gap);
+      assert.deepEqual(bundle.review_input.changed_files, []);
+      assert.equal(bundle.review_input.checks[0].exit_code, null);
+      assert.ok(bundle.gaps.includes(gap));
+    }
+  }
+});
+test("GitHub PR file count cannot change during collection and renames count as one entry", async () => {
+  const prepared = await contract();
+  const pr_files = [{ filename: "src/new.ts", previous_filename: "src/old.ts", status: "renamed" }];
+  const check_runs = { total_count: 1, check_runs: [{
+    id: 42, name: "verify (22)", head_sha: SHA, status: "completed", conclusion: "success",
+  }] };
+  const options = { repo: "owner/repo", sha: SHA, pr: 12, contract: prepared, mapping: { "VC-01": "verify (22)" } };
+  let metadataRequests = 0;
+  const fetchImpl = async (url) => new Response(JSON.stringify(url.includes("/check-runs?") ? check_runs :
+    url.includes("/files?") ? pr_files : { number: 12, head: { sha: SHA }, changed_files: ++metadataRequests }));
+  const moved = await githubEvidence({ ...options, fetchImpl });
+  assert.equal(moved.provenance.file_list_complete, false);
+  assert.ok(moved.gaps.includes("PR_FILE_COUNT_CHANGED"));
+  assert.equal(moved.review_input.checks[0].exit_code, null);
+  const complete = await githubSnapshotEvidence({ ...options, snapshot: { complete: true,
+    pull_request: { number: 12, head: { sha: SHA }, changed_files: 1 }, pr_files, check_runs } });
+  assert.equal(complete.provenance.file_list_complete, true);
+  assert.equal(complete.provenance.pr_file_count_expected, 1);
+  assert.equal(complete.provenance.pr_file_count_observed, 1);
+  assert.deepEqual(complete.review_input.changed_files, ["src/new.ts", "src/old.ts"]);
+  assert.equal(complete.review_input.checks[0].exit_code, 0);
+});
 test("GitHub connector snapshot works fully offline and never claims source authentication", async () => {
   const prepared = await contract();
   const snapshot = {
@@ -266,7 +315,7 @@ test("GitHub connector snapshot works fully offline and never claims source auth
   assert.equal(bundle.adapter, "github_connector_snapshot");
   const prSnapshot = {
     complete: true,
-    pull_request: { number: 12, head: { sha: SHA } },
+    pull_request: { number: 12, head: { sha: SHA }, changed_files: 1 },
     pr_files: [{ filename: "src/parser.ts", status: "modified" }],
     check_runs: snapshot.check_runs,
   };
