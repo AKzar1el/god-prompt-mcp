@@ -61,6 +61,8 @@ To review a native MCP `tools/list` JSON export locally, use `godprompt-proof mc
 
 To compare two saved catalogs (for example, hosted versus stdio or before versus after a candidate release), use `godprompt-proof mcp-contract-diff --baseline before.json --snapshot after.json` with a build that includes the command. It reports added, removed and structurally changed contracts by inventory position without exposing raw metadata or making a compatibility claim.
 
+Add `--audit-delta true` to include newly observed and no-longer-reported design hints for changed or added tools, with explicit review limits and no raw private catalog content.
+
 **ChatGPT publishing and storage:** The public hosted MCP remains **stateless** and does **not** create personal memory or store a JSONL file for ChatGPT users. Per-project learning is an **explicitly enabled local CLI**, not a hosted MCP feature. See [the hosting, privacy, local installation and release checklist](docs/chatgpt-local-first.md). Cloud sync is **not** included.
 
 ## Progressive Disclosure

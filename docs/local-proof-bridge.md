@@ -233,6 +233,14 @@ The comparison matches exact tool names internally and rejects duplicate names i
 
 Use the indexed changes to inspect the original private exports, then run `mcp-contracts` on the candidate independently for design hints. A structural difference is not necessarily a breaking change, and structural equality is not proof of compatibility or live server behavior. Both commands are local and read-only; neither calls the tools or approves a release.
 
+For a more focused review of changed or newly added tools, optionally include a bounded audit-hint delta in the same report:
+
+~~~powershell
+node bin/godprompt-proof.mjs mcp-contract-diff --baseline before.json --snapshot after.json --audit-delta true
+~~~
+
+`audit_delta.introduced` lists newly observed hint codes, severity and generic advice at the original inventory positions. A null baseline position identifies an added tool. `no_longer_reported` lists hints absent from a structurally changed matched tool; removed tools are **not** counted as repaired findings. Unchanged matched tools are outside this review. The delta compares hint codes, not the underlying schema values or runtime behavior. If a per-tool review has limited coverage, its positions appear in `limited_tools` and no delta is inferred for it. Each direction retains at most 80 findings, prioritizing higher severity if capped; omitted counts and `truncated` make incomplete results explicit. Run a standalone `mcp-contracts` audit for a current-catalog overview. No tool names, schemas or descriptions are exported by the delta. The option defaults to false and does not change the structural drift gate or its exit codes.
+
 For a CI step that requires explicit review of any catalog drift, opt in to an exit-code gate:
 
 ~~~powershell

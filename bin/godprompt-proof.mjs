@@ -124,7 +124,45 @@ function sameContractValue(left, right) {
   return true;
 }
 
-function compareMcpContractSnapshots(baseline, current) {
+function compareMcpContractAuditHints(before, after, changed, added) {
+  const baselineEntries = [...before.values()], currentEntries = [...after.values()];
+  const introduced = [], noLongerReported = [], limitedTools = [];
+  let reviewedChanged = 0, reviewedAdded = 0;
+  for (const { baseline_tool_index: baselineIndex, current_tool_index: currentIndex } of [
+    ...changed, ...added.map(entry => ({ ...entry, baseline_tool_index: null })),
+  ]) {
+    // Per-tool review avoids the catalog-wide finding cap obscuring another tool's hints.
+    const previous = baselineIndex === null ? null : reviewMcpToolContracts([baselineEntries[baselineIndex - 1].tool]);
+    const next = reviewMcpToolContracts([currentEntries[currentIndex - 1].tool]);
+    const positions = { baseline_tool_index: baselineIndex, current_tool_index: currentIndex };
+    if (previous?.truncated || next.truncated) {
+      limitedTools.push({ ...positions, baseline_truncated: previous?.truncated ?? false, current_truncated: next.truncated });
+      continue;
+    }
+    if (previous) reviewedChanged++;
+    else reviewedAdded++;
+    const oldIssues = previous?.issues ?? [];
+    const oldCodes = new Set(oldIssues.map(issue => issue.code));
+    const newCodes = new Set(next.issues.map(issue => issue.code));
+    const indexed = ({ code, severity, advice }) => ({ ...positions, code, severity, advice });
+    introduced.push(...next.issues.filter(issue => !oldCodes.has(issue.code)).map(indexed));
+    noLongerReported.push(...oldIssues.filter(issue => !newCodes.has(issue.code)).map(indexed));
+  }
+  const cap = 80;
+  const rank = { high: 0, medium: 1, low: 2 };
+  const limit = issues => issues.length > cap ? issues.sort((a, b) => rank[a.severity] - rank[b.severity]).slice(0, cap) : issues;
+  const omittedIntroduced = Math.max(0, introduced.length - cap);
+  const omittedNoLongerReported = Math.max(0, noLongerReported.length - cap);
+  return {
+    reviewed_changed_tools: reviewedChanged, reviewed_added_tools: reviewedAdded,
+    introduced: limit(introduced), no_longer_reported: limit(noLongerReported), limited_tools: limitedTools,
+    omitted_introduced: omittedIntroduced, omitted_no_longer_reported: omittedNoLongerReported,
+    truncated: limitedTools.length > 0 || omittedIntroduced > 0 || omittedNoLongerReported > 0,
+    warning: "Heuristic hint-code differences for structurally changed matched tools and added tools only. Removed tools are not repairs. Coverage-limited tools are excluded; absent hints do not prove safety, compatibility or fixed behavior.",
+  };
+}
+
+function compareMcpContractSnapshots(baseline, current, auditDelta = false) {
   const index = (snapshot, label) => {
     const tools = parseMcpContractSnapshot(snapshot, true);
     const byName = new Map();
@@ -155,6 +193,7 @@ function compareMcpContractSnapshots(baseline, current) {
     matched_tools: before.size - removed.length,
     identical_within_scope: added.length + removed.length + changed.length === 0,
     compared_fields: contractFields.map(([, label]) => label), added, removed, changed,
+    ...(auditDelta ? { audit_delta: compareMcpContractAuditHints(before, after, changed, added) } : {}),
     independently_verified: false,
     warning: "Caller-supplied snapshots only. Structural differences are not compatibility or live server behavior verdicts. Other tool metadata is not compared.",
   };
@@ -689,6 +728,7 @@ const PROOF_HELP = [
   "  mcp-contracts   Review a native tools/list JSON snapshot offline (--snapshot file)",
   "  mcp-contract-diff Compare two native tools/list JSON snapshots offline (--baseline file --snapshot file)",
   "                    Optional --fail-on-drift true: exit 2 on structural drift, preserving JSON output",
+  "                    Optional --audit-delta true: compare bounded design hints for changed and added tools",
   "",
   "Local feedback commands:",
   "  learn-review    Save generic HOLD lessons from a reviewed report",
@@ -710,7 +750,7 @@ function parseOptions(argv) {
     codexify: ["contract", "export"],
     review: ["bundle", "contract", "export"],
     "mcp-contracts": ["snapshot"],
-    "mcp-contract-diff": ["baseline", "snapshot", "fail-on-drift"],
+    "mcp-contract-diff": ["baseline", "snapshot", "fail-on-drift", "audit-delta"],
     pack: ["contract","repo","sha","map","pr","snapshot","codexify"],
     learn: ["project", "outcome", "pattern", "lesson", "verified"],
     lessons: ["project"],
@@ -747,7 +787,10 @@ async function executeCommand(command, opts) {
     if (Object.hasOwn(opts, "fail-on-drift") && !["true", "false"].includes(opts["fail-on-drift"])) {
       fail("--fail-on-drift accepts true or false");
     }
-    return compareMcpContractSnapshots(await readMcpContractSnapshot(opts.baseline), await readMcpContractSnapshot(opts.snapshot));
+    if (Object.hasOwn(opts, "audit-delta") && !["true", "false"].includes(opts["audit-delta"])) {
+      fail("--audit-delta accepts true or false");
+    }
+    return compareMcpContractSnapshots(await readMcpContractSnapshot(opts.baseline), await readMcpContractSnapshot(opts.snapshot), opts["audit-delta"] === "true");
   }
   if (command === "github") {
     if (!opts.repo || !opts.sha || !opts.contract) fail("github requires --repo --sha --contract");
