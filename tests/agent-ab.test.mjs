@@ -177,6 +177,31 @@ test("A/B readiness shares scorer rules and reports mismatches without echoing s
   const duplicate=scores();duplicate.trials[1]=duplicate.trials[0];
   assert.ok(benchmark.checkComparison(duplicate,suite,"fixed-seed").issues.some(x=>x.code==="DUPLICATE_TASK"));
 });
+test("A/B strict grading gate requires both arms to report test-runner results",()=>{
+  const data=scores();
+  data.trials[0].baseline.grade_source="agent_report";
+  data.trials[1].candidate.grade_source="agent_report";
+  const policy={requireTestRunner:true};
+  assert.equal(benchmark.checkComparison(data,suite,"fixed-seed").ready_to_score,true);
+  assert.equal(scoreComparison(data,suite,"fixed-seed").status,"INCLUDES_AGENT_SELF_REPORTS");
+  const report=benchmark.checkComparison(data,suite,"fixed-seed",policy);
+  assert.equal(report.ready_to_score,false);
+  assert.equal(report.require_test_runner,true);
+  assert.deepEqual(report.issues.map(({path,code})=>({path,code})),[
+    {path:"/trials/0/baseline/grade_source",code:"TEST_RUNNER_REQUIRED"},
+    {path:"/trials/1/candidate/grade_source",code:"TEST_RUNNER_REQUIRED"},
+  ]);
+  assert.throws(()=>scoreComparison(data,suite,"fixed-seed",policy),/test.runner/i);
+  const strict=scoreComparison(scores(),suite,"fixed-seed",policy);
+  assert.equal(strict.require_test_runner,true);
+  assert.equal(strict.reported_test_runner_pairs,12);
+  assert.equal(strict.independently_verified,false);
+  assert.equal(strict.causal_productivity_gain_claimed,false);
+  assert.equal(benchmark.checkComparison(scores(),suite,"fixed-seed",policy).ready_to_score,true);
+  const missing=scores();
+  missing.trials[0].baseline.grade_source=null;
+  assert.deepEqual(benchmark.checkComparison(missing,suite,"fixed-seed",policy).issues.map(x=>x.code),["MISSING_FIELD"]);
+});
 test("A/B readiness CLI prints JSON with a nonzero exit for incomplete evidence",async()=>{
   const {spawnSync}=await import("node:child_process");
   const {fileURLToPath}=await import("node:url");
@@ -212,6 +237,25 @@ test("A/B readiness CLI exits zero for complete paired records without producing
     assert.deepEqual(report.issues,[]);
     assert.equal(report.independently_verified,false);
     assert.equal(report.paired_deltas_candidate_minus_baseline,undefined);
+    for(const mode of ["check","score"]) {
+      const strict=spawnSync(process.execPath,[runner,mode,suitePath,resultsPath,"fixed-seed","--require-test-runner"],{
+        encoding:"utf8",timeout:10000,windowsHide:true,maxBuffer:512*1024,
+      });
+      assert.equal(strict.status,0,strict.stderr);
+      assert.equal(JSON.parse(strict.stdout).require_test_runner,true);
+    }
+    await writeFile(resultsPath,JSON.stringify(scores("agent_report")));
+    for(const mode of ["check","score"]) {
+      const strict=spawnSync(process.execPath,[runner,mode,suitePath,resultsPath,"fixed-seed","--require-test-runner"],{
+        encoding:"utf8",timeout:10000,windowsHide:true,maxBuffer:512*1024,
+      });
+      assert.equal(strict.status,1,strict.stderr);
+      if(mode==="check") {
+        const blocked=JSON.parse(strict.stdout);
+        assert.equal(blocked.ready_to_score,false);
+        assert.equal(blocked.issues.filter(x=>x.code==="TEST_RUNNER_REQUIRED").length,24);
+      } else assert.equal(strict.stdout,"");
+    }
   } finally {
     for(const path of [suitePath,resultsPath]) await unlink(path).catch(e=>{if(e.code!=="ENOENT")throw e;});
     await rmdir(dir);

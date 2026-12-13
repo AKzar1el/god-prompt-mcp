@@ -166,7 +166,7 @@ const armFields = [
   ["grade_source",v=>["test_runner","agent_report"].includes(v),"test_runner or agent_report"],
 ];
 // Both readiness and scoring use the same validation, never echoing supplied evidence values.
-function inspectScores(raw,suite,seed) {
+function inspectScores(raw,suite,seed,requireTestRunner=false) {
   const expected=planComparison(suite,seed), cases=new Map(), issues=[];
   const add=(path,code,expectation,error,task_id)=>issues.push({path,code,expectation,
     ...(task_id===undefined?{}:{task_id}),error});
@@ -201,6 +201,8 @@ function inspectScores(raw,suite,seed) {
       for(const [key,valid,expectation] of armFields) {
         if(!valid(arm[key])) add(prefix+"/"+key,arm[key]==null?"MISSING_FIELD":"INVALID_FIELD",expectation,invalid,id);
       }
+      if(requireTestRunner&&arm.grade_source==="agent_report")
+        add(prefix+"/grade_source","TEST_RUNNER_REQUIRED","test_runner with an independently inspected grading receipt","Test runner grade required for task "+id,id);
       if(safeID(arm.revision)&&arm.revision!==task.revision)
         add(prefix+"/revision","MISMATCH","frozen task revision",mismatch,id);
     }
@@ -211,12 +213,13 @@ function inspectScores(raw,suite,seed) {
   }
   return {expected,cases,issues};
 }
-export function checkComparison(raw,suite,seed="godprompt-p5-v1") {
-  const {expected,issues}=inspectScores(raw,suite,seed);
+export function checkComparison(raw,suite,seed="godprompt-p5-v1",{requireTestRunner=false}={}) {
+  const {expected,issues}=inspectScores(raw,suite,seed,requireTestRunner);
   return {
     status:issues.length?"INCOMPLETE_OR_INVALID":"READY_TO_SCORE",
     ready_to_score:issues.length===0,suite_id:expected.suite_id,plan_hash:expected.plan_hash,
     expected_tasks:expected.trials.length,issues:issues.map(({error,...issue})=>issue),
+    ...(requireTestRunner?{require_test_runner:true}:{}),
     independently_verified:false,causal_productivity_gain_claimed:false,
   };
 }
@@ -228,8 +231,8 @@ function summarizeDeltas(differences) {
   return Object.fromEntries(Object.entries(differences).map(([key,values])=>
     [key,{mean:values.reduce((a,b)=>a+b,0)/values.length,median:median(values)}]));
 }
-export function scoreComparison(raw, suite, seed="godprompt-p5-v1") {
-  const {expected,cases,issues}=inspectScores(raw,suite,seed);
+export function scoreComparison(raw, suite, seed="godprompt-p5-v1",{requireTestRunner=false}={}) {
+  const {expected,cases,issues}=inspectScores(raw,suite,seed,requireTestRunner);
   if(issues.length) fail(issues[0].error);
   const differences={passed:[],tokens:[],wall_ms:[],tool_calls:[]};
   const bothPassedDifferences={tokens:[],wall_ms:[],tool_calls:[]};
@@ -263,6 +266,7 @@ export function scoreComparison(raw, suite, seed="godprompt-p5-v1") {
     suite_id:expected.suite_id,plan_hash:expected.plan_hash,matched_tasks:n,
     improved:improvements,regressed:regressions,unchanged:n-improvements-regressions,
     reported_test_runner_pairs:graderCases,
+    ...(requireTestRunner?{require_test_runner:true}:{}),
     paired_deltas_candidate_minus_baseline:means,
     both_passed_pairs:bothPassed,both_failed_pairs:bothFailed,
     both_passed_reported_test_runner_pairs:bothPassedGraderCases,
@@ -274,7 +278,7 @@ export function scoreComparison(raw, suite, seed="godprompt-p5-v1") {
   };
 }
 async function main(argv) {
-  if(argv.length<2) fail("Usage: node benchmarks/agent-ab/run.mjs plan|template|fingerprint suite.json [seed] | fingerprint-check suite.json baseline.json [seed] | check|score suite.json results.json [seed]");
+  if(argv.length<2) fail("Usage: node benchmarks/agent-ab/run.mjs plan|template|fingerprint suite.json [seed] | fingerprint-check suite.json baseline.json [seed] | check|score suite.json results.json [seed] [--require-test-runner]");
   if(argv[0]==="fingerprint") {
     if(argv.length>3) fail("Fingerprint accepts suite.json and an optional seed");
     return captureFixtureFingerprint(argv[1],argv[2]??"godprompt-p5-v1");
@@ -288,12 +292,17 @@ async function main(argv) {
   const mode=argv[0],suite=await readJson(argv[1]);
   if(mode==="plan") return planComparison(suite,argv[2]??"godprompt-p5-v1");
   if(mode==="template") return createResultsTemplate(suite,argv[2]??"godprompt-p5-v1");
-  if(mode==="check"&&argv[2]) {
-    const report=checkComparison(await readJson(argv[2]),suite,argv[3]??"godprompt-p5-v1");
+  if((mode==="check"||mode==="score")&&argv[2]) {
+    const args=argv.slice(3);
+    const requireTestRunner=args.at(-1)==="--require-test-runner";
+    if(requireTestRunner) args.pop();
+    if(args.length>1||args[0]==="--require-test-runner") fail("Check and score accept an optional seed and --require-test-runner");
+    const results=await readJson(argv[2]),seed=args[0]??"godprompt-p5-v1";
+    if(mode==="score") return scoreComparison(results,suite,seed,{requireTestRunner});
+    const report=checkComparison(results,suite,seed,{requireTestRunner});
     if(!report.ready_to_score) process.exitCode=1;
     return report;
   }
-  if(mode==="score"&&argv[2]) return scoreComparison(await readJson(argv[2]),suite,argv[3]??"godprompt-p5-v1");
   fail("Unknown benchmark mode");
 }
 if(process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1])).href) {
