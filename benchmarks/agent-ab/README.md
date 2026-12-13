@@ -13,6 +13,15 @@ This contains 12 **runnable coding microtasks** with known bugs and test oracles
 7. Check result readiness while collecting evidence: `node benchmarks/agent-ab/run.mjs check benchmarks/agent-ab/suite.json results.json fixed-seed`. The JSON report lists every missing or invalid field and mismatched identifier using JSON Pointer paths (for example, `/trials/0/baseline/wall_ms`) and frozen task IDs where available. It exits 1 when the records cannot be scored and 0 when they meet the same validation rules as `score`. It does not expose submitted evidence values or run any tests. An untouched 12-task template has 168 missing measurement fields; fill them with actual observations rather than placeholders.
 8. Score only complete matched pairs with `node benchmarks/agent-ab/run.mjs score benchmarks/agent-ab/suite.json results.json fixed-seed`. The scorer rejects incomplete sets and incompatible model/environment IDs. A ready report is structural validation, not independent evidence that the measurements or grading are authentic.
 
+For a trial intended to use test-runner grading rather than exploratory agent self-reports, append `--require-test-runner` to both commands:
+
+```sh
+node benchmarks/agent-ab/run.mjs check benchmarks/agent-ab/suite.json results.json fixed-seed --require-test-runner
+node benchmarks/agent-ab/run.mjs score benchmarks/agent-ab/suite.json results.json fixed-seed --require-test-runner
+```
+
+The opt-in gate requires `grade_source: "test_runner"` on both arms of every task. `check` returns `TEST_RUNNER_REQUIRED` with the exact JSON Pointer for each agent-reported grade and exits 1; `score` refuses the same input without emitting a score. Missing or invalid labels retain their ordinary validation errors. Successful strict reports include `require_test_runner: true`. Without the flag, exploratory self-reports remain supported and explicitly labeled. The gate checks submitted labels only: retain and independently inspect the actual test receipts before relying on any result. It does not execute or authenticate the grader, alter the plan hash, or establish productivity gains.
+
 ## Interpret carefully
 
 Plans and results generated before protocol metadata was included in the hash may no longer match the shipped suite. Generate a fresh plan and template before new runs; preserve historical records with their original protocol and hash. Do not relabel old measurements to make them pass validation. Minimal custom manifests without these optional fields retain their original plan hash.
