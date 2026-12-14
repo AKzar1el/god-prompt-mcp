@@ -4,6 +4,8 @@ A [Model Context Protocol](https://modelcontextprotocol.io/) (MCP) server for [G
 
 [![MCPVault: verified](https://mcpvault.io/badge/god-prompt-mcp.svg)](https://mcpvault.io/servers/god-prompt-mcp/health?utm_source=external_badge&utm_medium=referral&utm_campaign=mcp_health_report)
 
+**Before sharing agent artifacts:** Redact passwords, API keys, access tokens, recovery codes, personal data and unrelated private repository content. Share only the minimum sanitized excerpts needed for an issue or support request. Do not send .env files, private repositories or unredacted logs.
+
 ## Tools
 
 | Tool | Description |
