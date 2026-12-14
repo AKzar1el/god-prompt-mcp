@@ -234,6 +234,32 @@ test("A/B strict grading gate requires both arms to report test-runner results",
   missing.trials[0].baseline.grade_source=null;
   assert.deepEqual(benchmark.checkComparison(missing,suite,"fixed-seed",policy).issues.map(x=>x.code),["MISSING_FIELD"]);
 });
+test("A/B uniform context policy rejects mixed paired model or environment labels without exposing them",()=>{
+  const data=scores();
+  for(const arm of [data.trials[1].baseline,data.trials[1].candidate]) arm.model="private-other-model";
+  for(const arm of [data.trials[2].baseline,data.trials[2].candidate]) arm.environment="private-other-environment";
+  const policy={requireUniformContext:true};
+  assert.equal(benchmark.checkComparison(data,suite,"fixed-seed").ready_to_score,true);
+  const report=benchmark.checkComparison(data,suite,"fixed-seed",policy);
+  assert.equal(report.ready_to_score,false);
+  assert.equal(report.require_uniform_context,true);
+  assert.deepEqual(report.issues.map(({path,code})=>({path,code})),[
+    {path:"/trials/1/baseline/model",code:"MIXED_CONTEXT"},
+    {path:"/trials/2/baseline/environment",code:"MIXED_CONTEXT"},
+  ]);
+  assert.ok(!JSON.stringify(report).includes("private-other"));
+  assert.throws(()=>scoreComparison(data,suite,"fixed-seed",policy),/uniform context/i);
+  const strict=scoreComparison(scores(),suite,"fixed-seed",{...policy,requireTestRunner:true});
+  assert.equal(strict.require_uniform_context,true);
+  assert.equal(strict.require_test_runner,true);
+  assert.equal(strict.independently_verified,false);
+  assert.equal(strict.causal_productivity_gain_claimed,false);
+  const incomplete=scores();
+  incomplete.trials[0].baseline.model=null;
+  assert.deepEqual(benchmark.checkComparison(incomplete,suite,"fixed-seed",policy).issues.map(x=>x.code),["MISSING_FIELD"]);
+  const reordered={...data,trials:[...data.trials].reverse()};
+  assert.deepEqual(benchmark.checkComparison(reordered,suite,"fixed-seed",policy).issues.map(x=>x.task_id),report.issues.map(x=>x.task_id));
+});
 test("A/B readiness CLI prints JSON with a nonzero exit for incomplete evidence",async()=>{
   const {spawnSync}=await import("node:child_process");
   const {fileURLToPath}=await import("node:url");
@@ -275,6 +301,25 @@ test("A/B readiness CLI exits zero for complete paired records without producing
       });
       assert.equal(strict.status,0,strict.stderr);
       assert.equal(JSON.parse(strict.stdout).require_test_runner,true);
+      const combined=spawnSync(process.execPath,[runner,mode,suitePath,resultsPath,"fixed-seed","--require-uniform-context","--require-test-runner"],{
+        encoding:"utf8",timeout:10000,windowsHide:true,maxBuffer:512*1024,
+      });
+      assert.equal(combined.status,0,combined.stderr);
+      assert.equal(JSON.parse(combined.stdout).require_uniform_context,true);
+      assert.equal(JSON.parse(combined.stdout).require_test_runner,true);
+    }
+    const mixed=scores();
+    for(const arm of [mixed.trials[1].baseline,mixed.trials[1].candidate]) arm.model="private-other-model";
+    await writeFile(resultsPath,JSON.stringify(mixed));
+    for(const mode of ["check","score"]) {
+      const strict=spawnSync(process.execPath,[runner,mode,suitePath,resultsPath,"fixed-seed","--require-test-runner","--require-uniform-context"],{
+        encoding:"utf8",timeout:10000,windowsHide:true,maxBuffer:512*1024,
+      });
+      assert.equal(strict.status,1,strict.stderr);
+      assert.ok(!strict.stdout.includes("private-other-model"));
+      assert.ok(!strict.stderr.includes("private-other-model"));
+      if(mode==="check") assert.equal(JSON.parse(strict.stdout).issues[0].code,"MIXED_CONTEXT");
+      else assert.equal(strict.stdout,"");
     }
     await writeFile(resultsPath,JSON.stringify(scores("agent_report")));
     for(const mode of ["check","score"]) {
