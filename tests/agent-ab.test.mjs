@@ -34,6 +34,38 @@ test("A/B score retains paired tasks and never asserts causal productivity",()=>
   assert.equal(r.causal_productivity_gain_claimed,false);
   assert.equal(r.independently_verified,false);
 });
+test("A/B readiness summarizes unfinished task rows separately from global blockers",()=>{
+  const plan=planComparison(suite,"fixed-seed");
+  const pending=plan.trials.map(t=>t.task_id);
+  const draft=benchmark.createResultsTemplate(suite,"fixed-seed");
+  assert.deepEqual(benchmark.checkComparison(draft,suite,"fixed-seed").collection_progress,{
+    task_rows_ready:0,task_rows_pending:12,pending_task_ids:pending,non_task_issue_count:0,
+  });
+  const data=scores();
+  data.trials[0].candidate.tokens=null;
+  data.trials[1].baseline.grade_source="agent_report";
+  data.trials[2]=data.trials[3];
+  data.plan_hash="private-wrong-hash";
+  const report=benchmark.checkComparison(data,suite,"fixed-seed",{requireTestRunner:true});
+  assert.equal(report.ready_to_score,false);
+  assert.deepEqual(report.collection_progress,{
+    task_rows_ready:8,task_rows_pending:4,pending_task_ids:pending.slice(0,4),non_task_issue_count:1,
+  });
+  assert.ok(!JSON.stringify(report).includes("private-wrong-hash"));
+  const ready=benchmark.checkComparison(scores(),suite,"fixed-seed");
+  assert.deepEqual(ready.collection_progress,{
+    task_rows_ready:12,task_rows_pending:0,pending_task_ids:[],non_task_issue_count:0,
+  });
+  const globalOnly=scores();globalOnly.plan_hash="wrong";
+  const blocked=benchmark.checkComparison(globalOnly,suite,"fixed-seed");
+  assert.equal(blocked.ready_to_score,false);
+  assert.equal(blocked.collection_progress.task_rows_ready,12);
+  assert.equal(blocked.collection_progress.non_task_issue_count,1);
+  const oversized=scores();oversized.trials=Array(101).fill(oversized.trials[0]);
+  assert.deepEqual(benchmark.checkComparison(oversized,suite,"fixed-seed").collection_progress,{
+    task_rows_ready:0,task_rows_pending:12,pending_task_ids:pending,non_task_issue_count:1,
+  });
+});
 test("A/B score separates resource comparisons for pairs that both passed",()=>{
   const data=scores();
   for(const row of data.trials) {
@@ -293,6 +325,9 @@ test("A/B readiness CLI exits zero for complete paired records without producing
     assert.equal(report.status,"READY_TO_SCORE");
     assert.equal(report.ready_to_score,true);
     assert.deepEqual(report.issues,[]);
+    assert.deepEqual(report.collection_progress,{
+      task_rows_ready:12,task_rows_pending:0,pending_task_ids:[],non_task_issue_count:0,
+    });
     assert.equal(report.independently_verified,false);
     assert.equal(report.paired_deltas_candidate_minus_baseline,undefined);
     for(const mode of ["check","score"]) {
