@@ -243,8 +243,10 @@ export function scoreComparison(raw, suite, seed="godprompt-p5-v1",{requireTestR
     const a=item.baseline,b=item.candidate;
     const bothPass=a.passed&&b.passed;
     const bothTestRunner=a.grade_source==="test_runner"&&b.grade_source==="test_runner";
+    const resourceDeltas={};
     for(const k of ["tokens","wall_ms","tool_calls"]) {
       const delta=b[k]-a[k];
+      resourceDeltas[k]=delta;
       differences[k].push(delta);
       if(bothPass) bothPassedDifferences[k].push(delta);
     }
@@ -257,7 +259,8 @@ export function scoreComparison(raw, suite, seed="godprompt-p5-v1",{requireTestR
       if(bothTestRunner)bothPassedGraderCases++;
     } else if(!a.passed&&!b.passed) bothFailed++;
     outcomes.push({task_id:task.task_id,baseline_passed:a.passed,candidate_passed:b.passed,
-      grade_sources:[a.grade_source,b.grade_source]});
+      grade_sources:[a.grade_source,b.grade_source],
+      resource_deltas_candidate_minus_baseline:resourceDeltas});
   }
   const n=outcomes.length;
   const means=summarizeDeltas(differences);

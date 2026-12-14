@@ -77,6 +77,38 @@ test("A/B score reports no matched-pass efficiency estimate without common succe
   assert.equal(result.both_passed_resource_deltas_candidate_minus_baseline,null);
   assert.equal(result.paired_deltas_candidate_minus_baseline.tokens.mean,-50);
 });
+test("A/B case results expose resource deltas alongside each correctness outcome",()=>{
+  const data=scores();
+  for(const [index,baseline,candidate,tokens,wall_ms,tool_calls] of [
+    [0,true,true,400,700,7], [1,false,true,600,1100,12],
+    [2,true,false,0,100,1], [3,false,false,500,1000,10],
+  ]) {
+    const row=data.trials[index];
+    row.baseline.passed=baseline;
+    Object.assign(row.candidate,{passed:candidate,tokens,wall_ms,tool_calls});
+  }
+  data.trials[1].candidate.grade_source="agent_report";
+  const result=scoreComparison(data,suite,"fixed-seed");
+  for(const [index,baseline,candidate,expected] of [
+    [0,true,true,{tokens:-100,wall_ms:-300,tool_calls:-3}],
+    [1,false,true,{tokens:100,wall_ms:100,tool_calls:2}],
+    [2,true,false,{tokens:-500,wall_ms:-900,tool_calls:-9}],
+    [3,false,false,{tokens:0,wall_ms:0,tool_calls:0}],
+  ]) {
+    const row=result.case_results.find(x=>x.task_id===data.trials[index].task_id);
+    assert.equal(row.baseline_passed,baseline);
+    assert.equal(row.candidate_passed,candidate);
+    assert.deepEqual(row.resource_deltas_candidate_minus_baseline,expected);
+    assert.deepEqual(row.grade_sources,[data.trials[index].baseline.grade_source,data.trials[index].candidate.grade_source]);
+  }
+  for(const key of ["tokens","wall_ms","tool_calls"]) {
+    const values=result.case_results.map(row=>row.resource_deltas_candidate_minus_baseline[key]);
+    assert.equal(values.reduce((sum,value)=>sum+value,0)/values.length,result.paired_deltas_candidate_minus_baseline[key].mean);
+  }
+  assert.deepEqual(scoreComparison({...data,trials:[...data.trials].reverse()},suite,"fixed-seed"),result);
+  assert.equal(result.independently_verified,false);
+  assert.equal(result.causal_productivity_gain_claimed,false);
+});
 test("A/B plans bind the task description, allowed edits and time budget",()=>{
   const protocol=structuredClone(suite);
   Object.assign(protocol.tasks[0],{description:"Repair the bug",allowed_paths:["src/broken.mjs"],time_budget_minutes:8});
