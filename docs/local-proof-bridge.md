@@ -249,4 +249,12 @@ node bin/godprompt-proof.mjs mcp-contract-diff --baseline before.json --snapshot
 
 Exit `0` means the compared fields are unchanged; exit `2` means a valid comparison found structural drift, with the same JSON report on stdout. Exit `1` means the command or input was invalid and the error is on stderr. Without the option (or with `--fail-on-drift false`), a valid comparison exits `0` regardless of drift. This is a conservative structural review gate, not a compatibility or release-approval test; even an intentional additive change can trigger it.
 
+For a narrower regression review that permits intentional structural changes, use:
+
+~~~powershell
+node bin/godprompt-proof.mjs mcp-contract-diff --baseline before.json --snapshot after.json --fail-on-new-high-hints true
+~~~
+
+This opt-in gate automatically includes `audit_delta` and an `audit_gate` decision. Exit `2` holds review when new high-severity hint codes are reported (`NEW_HIGH_HINTS`) or any changed/added tool has limited per-tool review coverage (`LIMITED_REVIEW_COVERAGE`). Exit `0` means neither condition was observed; invalid input still exits `1`. Existing high hints, unchanged or removed tools, and lower-severity new hints do not independently trigger this gate. `reported_new_high_hints` counts retained findings, not all potential findings; the delta prioritizes high severity before lower severity and reports any output truncation. `limited_tools` counts excluded coverage-limited tools. Both gates may be enabled together; either hold yields exit `2`. This is a heuristic review aid, not a safety, compatibility, or release approval verdict. Review the standalone audit and any omitted or unchanged findings separately.
+
 For reproducible local review, add `--snapshot-fingerprints true` to bind a valid report to the exact bytes read from each input file. The optional `snapshot_fingerprints` object contains SHA-256 digests for the baseline and current snapshots, not their paths or contents. Compare the digests with local file hashes when revisiting a saved report. Formatting, encoding and tool order can change a digest even when `identical_within_scope` is true. Digests do not authenticate the source or establish live server behavior, and can reveal equality or enable guessing of known input content; review them before sharing. The option defaults to false and works with the audit delta and drift gate without changing their decisions or exit codes.

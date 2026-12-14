@@ -758,6 +758,7 @@ const PROOF_HELP = [
   "  mcp-contract-diff Compare two native tools/list JSON snapshots offline (--baseline file --snapshot file)",
   "                    Optional --fail-on-drift true: exit 2 on structural drift, preserving JSON output",
   "                    Optional --audit-delta true: compare bounded design hints for changed and added tools",
+  "                    Optional --fail-on-new-high-hints true: exit 2 on new high hints or limited review coverage",
   "                    Optional --snapshot-fingerprints true: identify the exact local snapshot bytes by SHA-256",
   "",
   "Local feedback commands:",
@@ -780,7 +781,7 @@ function parseOptions(argv) {
     codexify: ["contract", "export"],
     review: ["bundle", "contract", "export"],
     "mcp-contracts": ["snapshot"],
-    "mcp-contract-diff": ["baseline", "snapshot", "fail-on-drift", "audit-delta", "snapshot-fingerprints"],
+    "mcp-contract-diff": ["baseline", "snapshot", "fail-on-drift", "audit-delta", "snapshot-fingerprints", "fail-on-new-high-hints"],
     pack: ["contract","repo","sha","map","pr","snapshot","codexify"],
     learn: ["project", "outcome", "pattern", "lesson", "verified"],
     lessons: ["project"],
@@ -823,10 +824,25 @@ async function executeCommand(command, opts) {
     if (Object.hasOwn(opts, "snapshot-fingerprints") && !["true", "false"].includes(opts["snapshot-fingerprints"])) {
       fail("--snapshot-fingerprints accepts true or false");
     }
+    if (Object.hasOwn(opts, "fail-on-new-high-hints") && !["true", "false"].includes(opts["fail-on-new-high-hints"])) {
+      fail("--fail-on-new-high-hints accepts true or false");
+    }
+    const auditGate = opts["fail-on-new-high-hints"] === "true";
     const fingerprint = opts["snapshot-fingerprints"] === "true";
     const baseline = await readMcpContractSnapshot(opts.baseline, fingerprint);
     const current = await readMcpContractSnapshot(opts.snapshot, fingerprint);
-    const report = compareMcpContractSnapshots(baseline.snapshot, current.snapshot, opts["audit-delta"] === "true");
+    const report = compareMcpContractSnapshots(baseline.snapshot, current.snapshot, auditGate || opts["audit-delta"] === "true");
+    if (auditGate) {
+      // The bounded delta retains high-severity hints before lower-severity hints.
+      const reportedHigh = report.audit_delta.introduced.filter(issue => issue.severity === "high").length;
+      const limitedTools = report.audit_delta.limited_tools.length;
+      const reasons = [];
+      if (reportedHigh) reasons.push("NEW_HIGH_HINTS");
+      if (limitedTools) reasons.push("LIMITED_REVIEW_COVERAGE");
+      report.audit_gate = {
+        passed: reasons.length === 0, reasons, reported_new_high_hints: reportedHigh, limited_tools: limitedTools,
+      };
+    }
     return fingerprint ? { ...report, snapshot_fingerprints: {
       algorithm: "sha256", baseline_sha256: baseline.sha256, current_sha256: current.sha256,
     } } : report;
@@ -934,7 +950,7 @@ async function runDirect() {
   const { command, opts } = parseOptions(process.argv.slice(2));
   const result = await executeCommand(command, opts);
   process.stdout.write((typeof result === "string" ? result : JSON.stringify(result, null, 2)) + "\n");
-  if (command === "mcp-contract-diff" && opts["fail-on-drift"] === "true" && !result.identical_within_scope) {
+  if (command === "mcp-contract-diff" && ((opts["fail-on-drift"] === "true" && !result.identical_within_scope) || result.audit_gate?.passed === false)) {
     process.exitCode = 2;
   }
 }

@@ -269,3 +269,52 @@ test("opt-in audit delta does not infer a resolved hint from a coverage-limited 
   }));
   assert.match(await cli(["mcp-contract-diff", "--help"]), /--audit-delta true/);
 });
+
+test("opt-in new-high-hint gate accepts intentional drift, blocks new high hints and limited coverage", async () => {
+  const entry = fileURLToPath(new URL("../bin/godprompt-proof.mjs", import.meta.url));
+  const safe = { ...nativeTools[0], annotations: { readOnlyHint: false, destructiveHint: true } };
+  const limited = { ...safe, inputSchema: { type: "object", properties: Object.fromEntries(Array.from({ length: 36 }, (_, i) => [`field_${i}`, { type: "string" }])) } };
+  for (const [beforeTools, afterTools, expectedStatus, reasons] of [
+    [[safe], [{ ...safe, description: "Deletes an authorized file after explicit validation." }], 0, []],
+    [[nativeTools[0]], [nativeTools[0]], 0, []],
+    [[safe], [nativeTools[0]], 2, ["NEW_HIGH_HINTS"]],
+    [[safe], [safe, { ...nativeTools[0], name: "delete_added" }], 2, ["NEW_HIGH_HINTS"]],
+    [[safe], [limited], 2, ["LIMITED_REVIEW_COVERAGE"]],
+    [[safe], [limited, { ...nativeTools[0], name: "delete_added" }], 2, ["NEW_HIGH_HINTS", "LIMITED_REVIEW_COVERAGE"]],
+  ]) {
+    await withSnapshot({ tools: beforeTools }, before => withSnapshot({ tools: afterTools }, async after => {
+      const args = ["mcp-contract-diff", "--baseline", before, "--snapshot", after];
+      const ordinary = await cli(args);
+      assert.deepEqual(await cli([...args, "--fail-on-new-high-hints", "false"]), ordinary);
+      const gatedArgs = [...args, "--fail-on-new-high-hints", "true"];
+      const report = await cli(gatedArgs);
+      assert.equal(report.audit_gate.passed, expectedStatus === 0);
+      assert.deepEqual(report.audit_gate.reasons, reasons);
+      assert.equal(report.audit_gate.reported_new_high_hints, report.audit_delta.introduced.filter(x => x.severity === "high").length);
+      assert.equal(report.audit_gate.limited_tools, report.audit_delta.limited_tools.length);
+      assert.equal(report.independently_verified, false);
+      assert.doesNotMatch(JSON.stringify(report), /PRIVATE_SCHEMA_CANARY|delete_added|delete_file/);
+      const result = spawnSync(process.execPath, [entry, ...gatedArgs], { encoding: "utf8", timeout: 10000, windowsHide: true });
+      assert.equal(result.status, expectedStatus, result.stderr);
+      assert.deepEqual(JSON.parse(result.stdout), report);
+      assert.equal(result.stderr, "");
+      const both = spawnSync(process.execPath, [entry, ...gatedArgs, "--fail-on-drift", "true"], { encoding: "utf8", timeout: 10000, windowsHide: true });
+      assert.equal(both.status, ordinary.identical_within_scope ? expectedStatus : 2, both.stderr);
+      assert.deepEqual(JSON.parse(both.stdout), report);
+      await assert.rejects(cli([...args, "--fail-on-new-high-hints", "yes"]), /--fail-on-new-high-hints accepts true or false/);
+    }));
+  }
+  assert.match(await cli(["mcp-contract-diff", "--help"]), /--fail-on-new-high-hints true/);
+});
+
+test("new-high-hint gate preserves high-priority evidence despite the delta output cap", async () => {
+  const safe = { ...nativeTools[0], annotations: { readOnlyHint: false, destructiveHint: true } };
+  const added = Array.from({ length: 39 }, (_, i) => ({ name: `delete_${i}`, annotations: { readOnlyHint: true, destructiveHint: false } }));
+  await withSnapshot({ tools: [safe] }, before => withSnapshot({ tools: [safe, ...added] }, async after => {
+    const report = await cli(["mcp-contract-diff", "--baseline", before, "--snapshot", after, "--fail-on-new-high-hints", "true", "--snapshot-fingerprints", "true"]);
+    assert.equal(report.audit_delta.truncated, true);
+    assert.ok(report.audit_delta.omitted_introduced > 0);
+    assert.deepEqual(report.audit_gate, { passed: false, reasons: ["NEW_HIGH_HINTS"], reported_new_high_hints: 78, limited_tools: 0 });
+    assert.match(report.snapshot_fingerprints.baseline_sha256, /^[a-f0-9]{64}$/);
+  }));
+});

@@ -63,6 +63,8 @@ To compare two saved catalogs (for example, hosted versus stdio or before versus
 
 Add `--audit-delta true` to include newly observed and no-longer-reported design hints for changed or added tools, with explicit review limits and no raw private catalog content.
 
+To gate intentional contract changes on newly reported high-severity hints or limited per-tool review coverage instead of all structural drift, add `--fail-on-new-high-hints true`. This local heuristic gate includes the audit delta and returns exit 2 on hold; it does not establish safety or compatibility.
+
 For reproducible local review, optionally add `--snapshot-fingerprints true` to include SHA-256 digests of the exact snapshot bytes. These identify local inputs, not authenticated server evidence; review the digests before sharing.
 
 **ChatGPT publishing and storage:** The public hosted MCP remains **stateless** and does **not** create personal memory or store a JSONL file for ChatGPT users. Per-project learning is an **explicitly enabled local CLI**, not a hosted MCP feature. See [the hosting, privacy, local installation and release checklist](docs/chatgpt-local-first.md). Cloud sync is **not** included.
