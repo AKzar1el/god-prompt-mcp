@@ -35,7 +35,7 @@ export async function readSmallJson(filename) {
 }
 
 // Read only the caller's explicit snapshot, without unbounded allocation or path/JSON echo.
-async function readMcpContractSnapshot(filename) {
+async function readMcpContractSnapshot(filename, fingerprint = false) {
   const before = await lstat(filename).catch(() => fail("Cannot read MCP contract snapshot"));
   if (!before.isFile()) fail("MCP contract snapshot must be an ordinary file");
   if (before.size > MAX_JSON_BYTES) fail("MCP contract snapshot exceeds the 256 KiB limit");
@@ -62,7 +62,10 @@ async function readMcpContractSnapshot(filename) {
   } finally {
     await handle.close();
   }
-  try { return JSON.parse(bytes.toString("utf8")); }
+  try {
+    const snapshot = JSON.parse(bytes.toString("utf8"));
+    return { snapshot, ...(fingerprint ? { sha256: sha256(bytes) } : {}) };
+  }
   catch { fail("MCP contract snapshot must contain valid JSON"); }
 }
 
@@ -755,6 +758,7 @@ const PROOF_HELP = [
   "  mcp-contract-diff Compare two native tools/list JSON snapshots offline (--baseline file --snapshot file)",
   "                    Optional --fail-on-drift true: exit 2 on structural drift, preserving JSON output",
   "                    Optional --audit-delta true: compare bounded design hints for changed and added tools",
+  "                    Optional --snapshot-fingerprints true: identify the exact local snapshot bytes by SHA-256",
   "",
   "Local feedback commands:",
   "  learn-review    Save generic HOLD lessons from a reviewed report",
@@ -776,7 +780,7 @@ function parseOptions(argv) {
     codexify: ["contract", "export"],
     review: ["bundle", "contract", "export"],
     "mcp-contracts": ["snapshot"],
-    "mcp-contract-diff": ["baseline", "snapshot", "fail-on-drift", "audit-delta"],
+    "mcp-contract-diff": ["baseline", "snapshot", "fail-on-drift", "audit-delta", "snapshot-fingerprints"],
     pack: ["contract","repo","sha","map","pr","snapshot","codexify"],
     learn: ["project", "outcome", "pattern", "lesson", "verified"],
     lessons: ["project"],
@@ -806,7 +810,7 @@ async function executeCommand(command, opts) {
   if (command === "help") return PROOF_HELP;
   if (command === "mcp-contracts") {
     if (!opts.snapshot) fail("mcp-contracts requires --snapshot");
-    return reviewMcpToolContracts(parseMcpContractSnapshot(await readMcpContractSnapshot(opts.snapshot)));
+    return reviewMcpToolContracts(parseMcpContractSnapshot((await readMcpContractSnapshot(opts.snapshot)).snapshot));
   }
   if (command === "mcp-contract-diff") {
     if (!opts.baseline || !opts.snapshot) fail("mcp-contract-diff requires --baseline --snapshot");
@@ -816,7 +820,16 @@ async function executeCommand(command, opts) {
     if (Object.hasOwn(opts, "audit-delta") && !["true", "false"].includes(opts["audit-delta"])) {
       fail("--audit-delta accepts true or false");
     }
-    return compareMcpContractSnapshots(await readMcpContractSnapshot(opts.baseline), await readMcpContractSnapshot(opts.snapshot), opts["audit-delta"] === "true");
+    if (Object.hasOwn(opts, "snapshot-fingerprints") && !["true", "false"].includes(opts["snapshot-fingerprints"])) {
+      fail("--snapshot-fingerprints accepts true or false");
+    }
+    const fingerprint = opts["snapshot-fingerprints"] === "true";
+    const baseline = await readMcpContractSnapshot(opts.baseline, fingerprint);
+    const current = await readMcpContractSnapshot(opts.snapshot, fingerprint);
+    const report = compareMcpContractSnapshots(baseline.snapshot, current.snapshot, opts["audit-delta"] === "true");
+    return fingerprint ? { ...report, snapshot_fingerprints: {
+      algorithm: "sha256", baseline_sha256: baseline.sha256, current_sha256: current.sha256,
+    } } : report;
   }
   if (command === "github") {
     if (!opts.repo || !opts.sha || !opts.contract) fail("github requires --repo --sha --contract");
