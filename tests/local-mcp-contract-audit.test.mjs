@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { mkdtemp, writeFile, unlink, rmdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -179,6 +180,38 @@ test("offline contract drift gate distinguishes invalid input from a valid chang
       assert.doesNotMatch(result.stderr, /PRIVATE_SCHEMA_CANARY/);
     }
   }));
+});
+
+test("opt-in snapshot fingerprints bind the exact compared bytes without changing drift semantics", async () => {
+  const baseline = JSON.stringify({ tools: nativeTools });
+  const reordered = JSON.stringify({ tools: [...nativeTools].reverse() }, null, 2) + "\n";
+  const changed = JSON.stringify({ tools: [nativeTools[0]] });
+  const digest = value => createHash("sha256").update(value, "utf8").digest("hex");
+  const entry = fileURLToPath(new URL("../bin/godprompt-proof.mjs", import.meta.url));
+  await withSnapshot(baseline, before => withSnapshot(reordered, async after => {
+    const args = ["mcp-contract-diff", "--baseline", before, "--snapshot", after];
+    const normal = await cli(args);
+    assert.equal(Object.hasOwn(normal, "snapshot_fingerprints"), false);
+    assert.deepEqual(await cli([...args, "--snapshot-fingerprints", "false"]), normal);
+    const { snapshot_fingerprints: fingerprints, ...rest } = await cli([...args, "--snapshot-fingerprints", "true"]);
+    assert.deepEqual(rest, normal);
+    assert.equal(rest.identical_within_scope, true);
+    assert.deepEqual(fingerprints, { algorithm: "sha256", baseline_sha256: digest(baseline), current_sha256: digest(reordered) });
+    assert.notEqual(fingerprints.baseline_sha256, fingerprints.current_sha256);
+    await assert.rejects(cli([...args, "--snapshot-fingerprints", "yes"]), /--snapshot-fingerprints accepts true or false/);
+  }));
+  await withSnapshot(baseline, before => withSnapshot(changed, async after => {
+    const args = ["mcp-contract-diff", "--baseline", before, "--snapshot", after, "--snapshot-fingerprints", "true", "--audit-delta", "true", "--fail-on-drift", "true"];
+    const result = spawnSync(process.execPath, [entry, ...args], { encoding: "utf8", timeout: 10000, windowsHide: true });
+    assert.equal(result.status, 2, result.stderr);
+    const report = JSON.parse(result.stdout);
+    assert.deepEqual(report.snapshot_fingerprints, { algorithm: "sha256", baseline_sha256: digest(baseline), current_sha256: digest(changed) });
+    assert.equal(report.identical_within_scope, false);
+    assert.equal(report.independently_verified, false);
+    assert.doesNotMatch(result.stdout, /PRIVATE_SCHEMA_CANARY|delete_file|tools-list\.json/);
+    assert.equal(result.stderr, "");
+  }));
+  assert.match(await cli(["mcp-contract-diff", "--help"]), /--snapshot-fingerprints true/);
 });
 
 test("opt-in contract audit delta distinguishes introduced and no-longer-reported hints across reordered catalogs", async () => {
