@@ -22,6 +22,15 @@ node benchmarks/agent-ab/run.mjs score benchmarks/agent-ab/suite.json results.js
 
 The opt-in gate requires `grade_source: "test_runner"` on both arms of every task. `check` returns `TEST_RUNNER_REQUIRED` with the exact JSON Pointer for each agent-reported grade and exits 1; `score` refuses the same input without emitting a score. Missing or invalid labels retain their ordinary validation errors. Successful strict reports include `require_test_runner: true`. Without the flag, exploratory self-reports remain supported and explicitly labeled. The gate checks submitted labels only: retain and independently inspect the actual test receipts before relying on any result. It does not execute or authenticate the grader, alter the plan hash, or establish productivity gains.
 
+For a single-context benchmark (one model and environment across the whole suite, not merely within each pair), also pass `--require-uniform-context` to both commands:
+
+```sh
+node benchmarks/agent-ab/run.mjs check benchmarks/agent-ab/suite.json results.json fixed-seed --require-test-runner --require-uniform-context
+node benchmarks/agent-ab/run.mjs score benchmarks/agent-ab/suite.json results.json fixed-seed --require-test-runner --require-uniform-context
+```
+
+The uniform-context gate uses the first pair with valid, matching context labels in frozen task order as the reference. Other internally matched pairs with different `model` or `environment` identifiers produce `MIXED_CONTEXT` issues at the corresponding baseline fields; inspect both arms and separate distinct experimental contexts rather than relabeling evidence. Missing or within-pair mismatched labels retain their ordinary validation errors. `check` exits 1 and `score` emits no score when the gate fails; successful strict reports include `require_uniform_context: true`. Without this flag, heterogeneous but internally matched pairs remain eligible for exploratory scoring. Neither gate authenticates model identity, execution budgets, environment, or grading receipts. Both flags may be used independently or together after the optional seed.
+
 ## Interpret carefully
 
 Plans and results generated before protocol metadata was included in the hash may no longer match the shipped suite. Generate a fresh plan and template before new runs; preserve historical records with their original protocol and hash. Do not relabel old measurements to make them pass validation. Minimal custom manifests without these optional fields retain their original plan hash.

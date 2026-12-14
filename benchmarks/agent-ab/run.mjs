@@ -166,7 +166,7 @@ const armFields = [
   ["grade_source",v=>["test_runner","agent_report"].includes(v),"test_runner or agent_report"],
 ];
 // Both readiness and scoring use the same validation, never echoing supplied evidence values.
-function inspectScores(raw,suite,seed,requireTestRunner=false) {
+function inspectScores(raw,suite,seed,requireTestRunner=false,requireUniformContext=false) {
   const expected=planComparison(suite,seed), cases=new Map(), issues=[];
   const add=(path,code,expectation,error,task_id)=>issues.push({path,code,expectation,
     ...(task_id===undefined?{}:{task_id}),error});
@@ -185,6 +185,7 @@ function inspectScores(raw,suite,seed,requireTestRunner=false) {
     if(!taskIDs.has(row.task_id)) {add(path,"UNEXPECTED_TASK","task ID from the plan",error);continue;}
     cases.set(row.task_id,{row,index});
   }
+  let contextReference;
   for(const task of expected.trials) {
     const id=task.task_id, entry=cases.get(id), missing="Missing or changed task "+id;
     if(!entry) {add("/trials","MISSING_TASK","matched row for the frozen task",missing,id);continue;}
@@ -210,16 +211,28 @@ function inspectScores(raw,suite,seed,requireTestRunner=false) {
       if(safeID(row.baseline?.[key])&&safeID(row.candidate?.[key])&&row.baseline[key]!==row.candidate[key])
         add(path+"/candidate/"+key,"MISMATCH","same identifier as baseline",mismatch,id);
     }
+    // Compare only pairs whose context labels are valid and agree within the pair.
+    // The frozen task order, rather than input row order, defines the reference.
+    if(requireUniformContext&&["model","environment"].every(key=>
+      safeID(row.baseline?.[key])&&row.baseline[key]===row.candidate?.[key])) {
+      if(!contextReference) contextReference={task_id:id,model:row.baseline.model,environment:row.baseline.environment};
+      else for(const key of ["model","environment"]) {
+        if(row.baseline[key]!==contextReference[key])
+          add(path+"/baseline/"+key,"MIXED_CONTEXT",`both arms use the same ${key} identifier as task ${contextReference.task_id}`,
+            "Uniform context required for task "+id,id);
+      }
+    }
   }
   return {expected,cases,issues};
 }
-export function checkComparison(raw,suite,seed="godprompt-p5-v1",{requireTestRunner=false}={}) {
-  const {expected,issues}=inspectScores(raw,suite,seed,requireTestRunner);
+export function checkComparison(raw,suite,seed="godprompt-p5-v1",{requireTestRunner=false,requireUniformContext=false}={}) {
+  const {expected,issues}=inspectScores(raw,suite,seed,requireTestRunner,requireUniformContext);
   return {
     status:issues.length?"INCOMPLETE_OR_INVALID":"READY_TO_SCORE",
     ready_to_score:issues.length===0,suite_id:expected.suite_id,plan_hash:expected.plan_hash,
     expected_tasks:expected.trials.length,issues:issues.map(({error,...issue})=>issue),
     ...(requireTestRunner?{require_test_runner:true}:{}),
+    ...(requireUniformContext?{require_uniform_context:true}:{}),
     independently_verified:false,causal_productivity_gain_claimed:false,
   };
 }
@@ -231,8 +244,8 @@ function summarizeDeltas(differences) {
   return Object.fromEntries(Object.entries(differences).map(([key,values])=>
     [key,{mean:values.reduce((a,b)=>a+b,0)/values.length,median:median(values)}]));
 }
-export function scoreComparison(raw, suite, seed="godprompt-p5-v1",{requireTestRunner=false}={}) {
-  const {expected,cases,issues}=inspectScores(raw,suite,seed,requireTestRunner);
+export function scoreComparison(raw, suite, seed="godprompt-p5-v1",{requireTestRunner=false,requireUniformContext=false}={}) {
+  const {expected,cases,issues}=inspectScores(raw,suite,seed,requireTestRunner,requireUniformContext);
   if(issues.length) fail(issues[0].error);
   const differences={passed:[],tokens:[],wall_ms:[],tool_calls:[]};
   const bothPassedDifferences={tokens:[],wall_ms:[],tool_calls:[]};
@@ -270,6 +283,7 @@ export function scoreComparison(raw, suite, seed="godprompt-p5-v1",{requireTestR
     improved:improvements,regressed:regressions,unchanged:n-improvements-regressions,
     reported_test_runner_pairs:graderCases,
     ...(requireTestRunner?{require_test_runner:true}:{}),
+    ...(requireUniformContext?{require_uniform_context:true}:{}),
     paired_deltas_candidate_minus_baseline:means,
     both_passed_pairs:bothPassed,both_failed_pairs:bothFailed,
     both_passed_reported_test_runner_pairs:bothPassedGraderCases,
@@ -281,7 +295,7 @@ export function scoreComparison(raw, suite, seed="godprompt-p5-v1",{requireTestR
   };
 }
 async function main(argv) {
-  if(argv.length<2) fail("Usage: node benchmarks/agent-ab/run.mjs plan|template|fingerprint suite.json [seed] | fingerprint-check suite.json baseline.json [seed] | check|score suite.json results.json [seed] [--require-test-runner]");
+  if(argv.length<2) fail("Usage: node benchmarks/agent-ab/run.mjs plan|template|fingerprint suite.json [seed] | fingerprint-check suite.json baseline.json [seed] | check|score suite.json results.json [seed] [--require-test-runner] [--require-uniform-context]");
   if(argv[0]==="fingerprint") {
     if(argv.length>3) fail("Fingerprint accepts suite.json and an optional seed");
     return captureFixtureFingerprint(argv[1],argv[2]??"godprompt-p5-v1");
@@ -296,13 +310,14 @@ async function main(argv) {
   if(mode==="plan") return planComparison(suite,argv[2]??"godprompt-p5-v1");
   if(mode==="template") return createResultsTemplate(suite,argv[2]??"godprompt-p5-v1");
   if((mode==="check"||mode==="score")&&argv[2]) {
-    const args=argv.slice(3);
-    const requireTestRunner=args.at(-1)==="--require-test-runner";
-    if(requireTestRunner) args.pop();
-    if(args.length>1||args[0]==="--require-test-runner") fail("Check and score accept an optional seed and --require-test-runner");
-    const results=await readJson(argv[2]),seed=args[0]??"godprompt-p5-v1";
-    if(mode==="score") return scoreComparison(results,suite,seed,{requireTestRunner});
-    const report=checkComparison(results,suite,seed,{requireTestRunner});
+    const args=argv.slice(3),seed=args[0]&&!args[0].startsWith("--")?args.shift():"godprompt-p5-v1";
+    const flags=new Set(args);
+    if(flags.size!==args.length||args.some(flag=>!["--require-test-runner","--require-uniform-context"].includes(flag)))
+      fail("Check and score accept an optional seed and unique supported policy flags");
+    const policy={requireTestRunner:flags.has("--require-test-runner"),requireUniformContext:flags.has("--require-uniform-context")};
+    const results=await readJson(argv[2]);
+    if(mode==="score") return scoreComparison(results,suite,seed,policy);
+    const report=checkComparison(results,suite,seed,policy);
     if(!report.ready_to_score) process.exitCode=1;
     return report;
   }
