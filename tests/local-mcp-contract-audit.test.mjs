@@ -90,6 +90,45 @@ test("offline contract audit executable emits JSON and advertises the command", 
   assert.match(await cli(["--help"]), /mcp-contracts/);
 });
 
+test("first-catalog audit gate distinguishes high hints, limited coverage and invalid input", async () => {
+  const entry = fileURLToPath(new URL("../bin/godprompt-proof.mjs", import.meta.url));
+  const cases = [
+    { tools: [nativeTools[1]], expected: [], exit: 0 },
+    { tools: nativeTools, expected: ["HIGH_HINTS"], exit: 2 },
+    { tools: [{ ...nativeTools[1], inputSchema: { type: "object", properties:
+      Object.fromEntries(Array.from({ length: 36 }, (_, i) => [`field_${i}`, { type: "string" }])) } }],
+      expected: ["LIMITED_REVIEW_COVERAGE"], exit: 2 },
+  ];
+  for (const { tools, expected, exit } of cases) {
+    await withSnapshot({ tools }, async path => {
+      const args = ["mcp-contracts", "--snapshot", path];
+      const ordinary = await cli(args);
+      assert.deepEqual(await cli([...args, "--fail-on-high-hints", "false"]), ordinary);
+      const result = spawnSync(process.execPath, [entry, ...args, "--fail-on-high-hints", "true"], {
+        encoding: "utf8", timeout: 10000, windowsHide: true,
+      });
+      assert.equal(result.status, exit, result.stderr);
+      assert.equal(result.stderr, "");
+      const { audit_gate, ...report } = JSON.parse(result.stdout);
+      assert.deepEqual(report, ordinary);
+      assert.deepEqual(audit_gate, { passed: exit === 0, reasons: expected,
+        reported_high_hints: ordinary.issues.filter(issue => issue.severity === "high").length,
+        review_truncated: ordinary.truncated });
+      assert.doesNotMatch(result.stdout, /PRIVATE_SCHEMA_CANARY/);
+      await assert.rejects(cli([...args, "--fail-on-high-hints", "yes"]), /true or false/);
+    });
+  }
+  await withSnapshot({ tools: nativeTools, nextCursor: "remaining" }, path => {
+    const invalid = spawnSync(process.execPath, [entry, "mcp-contracts", "--snapshot", path, "--fail-on-high-hints", "true"], {
+      encoding: "utf8", timeout: 10000, windowsHide: true,
+    });
+    assert.equal(invalid.status, 1);
+    assert.equal(invalid.stdout, "");
+    assert.match(invalid.stderr, /complete tools\/list/);
+  });
+  assert.match(await cli(["mcp-contracts", "--help"]), /--fail-on-high-hints true/);
+});
+
 test("offline contract diff maps reordered tools and changed fields without exposing catalog content", async () => {
   const baseline = { tools: [nativeTools[0], nativeTools[1], { name: privateMarker, inputSchema: { type: "object" } }] };
   const current = { jsonrpc: "2.0", id: 2, result: { tools: [
