@@ -174,13 +174,13 @@ test("keeps the packaged README aligned with relevance-scoped core-skill loading
   assert.doesNotMatch(readme, /`get_core_skill` \| `SKILL\.md` — always-on protocol/i);
 });
 
-test("warns paid-review buyers to sanitize intake before sending files", () => {
-  const offer = readme.split("## Agent Harness Review")[1]?.split("## Tools")[0] ?? "";
-  assert.match(offer, /Before emailing/i);
+test("README avoids monetary solicitations and warns users to sanitize shared artifacts", () => {
+  assert.doesNotMatch(readme, /## Agent Harness Review|github\.com\/sponsors\/|buymeacoffee\.com|ko-fi\.com|\[GP-RS1\]|US\$49/i);
+  const warning = readme.split("\n").find((line) => line.startsWith("**Before sharing agent artifacts:**")) ?? "";
   for (const term of ["passwords", "API keys", "tokens", "personal data", "sanitized"]) {
-    assert.match(offer, new RegExp(term, "i"), `missing buyer intake warning: ${term}`);
+    assert.match(warning, new RegExp(term, "i"), "missing artifact privacy warning: " + term);
   }
-  assert.match(offer, /Do not send[^.]*\.env/i);
+  assert.match(warning, /Do not send[^.]*\.env/i);
 });
 
 test("keeps privacy copy aligned with local and hosted transports", () => {
