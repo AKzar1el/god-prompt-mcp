@@ -181,7 +181,7 @@ function inspectScores(raw,suite,seed,requireTestRunner=false,requireUniformCont
   for(const [index,row] of raw.trials.entries()) {
     const path=`/trials/${index}/task_id`, error="Invalid or duplicate score row";
     if(!row||!safeID(row.task_id)) {add(path,"INVALID_TASK","task ID from the plan",error);continue;}
-    if(cases.has(row.task_id)) {add(path,"DUPLICATE_TASK","one row per task",error);continue;}
+    if(cases.has(row.task_id)) {add(path,"DUPLICATE_TASK","one row per task",error,row.task_id);continue;}
     if(!taskIDs.has(row.task_id)) {add(path,"UNEXPECTED_TASK","task ID from the plan",error);continue;}
     cases.set(row.task_id,{row,index});
   }
@@ -226,11 +226,16 @@ function inspectScores(raw,suite,seed,requireTestRunner=false,requireUniformCont
   return {expected,cases,issues};
 }
 export function checkComparison(raw,suite,seed="godprompt-p5-v1",{requireTestRunner=false,requireUniformContext=false}={}) {
-  const {expected,issues}=inspectScores(raw,suite,seed,requireTestRunner,requireUniformContext);
+  const {expected,cases,issues}=inspectScores(raw,suite,seed,requireTestRunner,requireUniformContext);
+  const blockedTasks=new Set(issues.map(issue=>issue.task_id).filter(id=>id!==undefined));
+  const pendingTaskIDs=expected.trials.map(task=>task.task_id).filter(id=>!cases.has(id)||blockedTasks.has(id));
   return {
     status:issues.length?"INCOMPLETE_OR_INVALID":"READY_TO_SCORE",
     ready_to_score:issues.length===0,suite_id:expected.suite_id,plan_hash:expected.plan_hash,
     expected_tasks:expected.trials.length,issues:issues.map(({error,...issue})=>issue),
+    collection_progress:{task_rows_ready:expected.trials.length-pendingTaskIDs.length,
+      task_rows_pending:pendingTaskIDs.length,pending_task_ids:pendingTaskIDs,
+      non_task_issue_count:issues.filter(issue=>issue.task_id===undefined).length},
     ...(requireTestRunner?{require_test_runner:true}:{}),
     ...(requireUniformContext?{require_uniform_context:true}:{}),
     independently_verified:false,causal_productivity_gain_claimed:false,
