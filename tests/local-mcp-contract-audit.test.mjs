@@ -129,6 +129,31 @@ test("first-catalog audit gate distinguishes high hints, limited coverage and in
   assert.match(await cli(["mcp-contracts", "--help"]), /--fail-on-high-hints true/);
 });
 
+test("first-catalog gate rejects ambiguous identities while advisory review remains available", async () => {
+  const entry = fileURLToPath(new URL("../bin/godprompt-proof.mjs", import.meta.url));
+  const tool = { ...nativeTools[1], name: privateMarker };
+  for (const [tools, message] of [
+    [[tool, tool], /Duplicate tool name in current inventory at position 2/],
+    [[{ ...tool, name: ` ${privateMarker} ` }], /position 1/],
+  ]) {
+    for (const snapshot of [{ tools }, { jsonrpc: "2.0", id: 1, result: { tools } }]) {
+      await withSnapshot(snapshot, async path => {
+        const args = ["mcp-contracts", "--snapshot", path];
+        const ordinary = await cli(args);
+        assert.equal(ordinary.reviewed_tools, tools.length);
+        assert.deepEqual(await cli([...args, "--fail-on-high-hints", "false"]), ordinary);
+        const result = spawnSync(process.execPath, [entry, ...args, "--fail-on-high-hints", "true"], {
+          encoding: "utf8", timeout: 10000, windowsHide: true,
+        });
+        assert.equal(result.status, 1, result.stderr);
+        assert.equal(result.stdout, "");
+        assert.match(result.stderr, message);
+        assert.doesNotMatch(result.stderr, /PRIVATE_SCHEMA_CANARY/);
+      });
+    }
+  }
+});
+
 test("offline contract diff maps reordered tools and changed fields without exposing catalog content", async () => {
   const baseline = { tools: [nativeTools[0], nativeTools[1], { name: privateMarker, inputSchema: { type: "object" } }] };
   const current = { jsonrpc: "2.0", id: 2, result: { tools: [

@@ -227,7 +227,7 @@ For a first-time integration or a catalog with no trusted baseline, opt in to an
 node bin/godprompt-proof.mjs mcp-contracts --snapshot tools-list.json --fail-on-high-hints true
 ~~~
 
-The gate preserves the indexed JSON report and adds `audit_gate` with `passed`, reason codes, the reported high-severity hint count and the review truncation flag. Exit 0 means no high hints were reported and the bounded review was not truncated; exit 2 means high hints or limited coverage require review; exit 1 means invalid input or execution error. The default audit (or `--fail-on-high-hints false`) remains advisory and unchanged. A passing gate is not proof of safe behavior, complete JSON Schema validation or release approval.
+The gate requires unique, exact tool names, using the same identity checks as `mcp-contract-diff`. Duplicate names or names that would be silently trimmed are invalid input, with an error at the affected inventory position and no JSON gate result. For valid inventories the gate preserves the indexed JSON report and adds `audit_gate` with `passed`, reason codes, the reported high-severity hint count and the review truncation flag. Exit 0 means no high hints were reported and the bounded review was not truncated; exit 2 means high hints or limited coverage require review; exit 1 means invalid input or execution error. The default audit (or `--fail-on-high-hints false`) remains advisory and unchanged, including its duplicate-name hints. A passing gate is not proof of safe behavior, complete JSON Schema validation or release approval.
 
 ### Try the complete workflow offline
 
