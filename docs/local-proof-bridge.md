@@ -221,6 +221,14 @@ With a package release that includes the command, use `godprompt-proof mcp-contr
 
 The input must be an ordinary JSON file no larger than 256 KiB, containing 1-40 tools and no `nextCursor`. If your client returns multiple pages, collect them using its authorized pagination workflow and construct a complete native `tools/list` result within these limits; never discard an outstanding cursor or silently truncate the list. This command rejects partial/unsupported input, does not call the MCP server, execute any listed tools, send data to a hosted reviewer, or write feedback. The findings contain no raw schemas or descriptions; keep the original snapshot private. Hints are not full JSON Schema validation, a security verdict, or independently verified server behavior. A `truncated` result means the review did not cover all applicable findings or schema entries.
 
+For a first-time integration or a catalog with no trusted baseline, opt in to an automation-friendly review gate:
+
+~~~powershell
+node bin/godprompt-proof.mjs mcp-contracts --snapshot tools-list.json --fail-on-high-hints true
+~~~
+
+The gate preserves the indexed JSON report and adds `audit_gate` with `passed`, reason codes, the reported high-severity hint count and the review truncation flag. Exit 0 means no high hints were reported and the bounded review was not truncated; exit 2 means high hints or limited coverage require review; exit 1 means invalid input or execution error. The default audit (or `--fail-on-high-hints false`) remains advisory and unchanged. A passing gate is not proof of safe behavior, complete JSON Schema validation or release approval.
+
 ### Compare two saved catalogs
 
 Capture the complete inventories from the two authorized environments or versions, keeping the original order in each file. From a built source checkout:

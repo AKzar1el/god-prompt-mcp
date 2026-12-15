@@ -755,6 +755,7 @@ const PROOF_HELP = [
   "  pack            Create an offline caller-supplied proof bundle",
   "  review          Assess an unverified v1 evidence bundle locally (no network)",
   "  mcp-contracts   Review a native tools/list JSON snapshot offline (--snapshot file)",
+  "                    Optional --fail-on-high-hints true: exit 2 on high hints or limited review coverage",
   "  mcp-contract-diff Compare two native tools/list JSON snapshots offline (--baseline file --snapshot file)",
   "                    Optional --fail-on-drift true: exit 2 on structural drift, preserving JSON output",
   "                    Optional --audit-delta true: compare bounded design hints for changed and added tools",
@@ -780,7 +781,7 @@ function parseOptions(argv) {
     "github-snapshot": ["repo", "sha", "contract", "map", "snapshot", "pr"],
     codexify: ["contract", "export"],
     review: ["bundle", "contract", "export"],
-    "mcp-contracts": ["snapshot"],
+    "mcp-contracts": ["snapshot", "fail-on-high-hints"],
     "mcp-contract-diff": ["baseline", "snapshot", "fail-on-drift", "audit-delta", "snapshot-fingerprints", "fail-on-new-high-hints"],
     pack: ["contract","repo","sha","map","pr","snapshot","codexify"],
     learn: ["project", "outcome", "pattern", "lesson", "verified"],
@@ -811,7 +812,17 @@ async function executeCommand(command, opts) {
   if (command === "help") return PROOF_HELP;
   if (command === "mcp-contracts") {
     if (!opts.snapshot) fail("mcp-contracts requires --snapshot");
-    return reviewMcpToolContracts(parseMcpContractSnapshot((await readMcpContractSnapshot(opts.snapshot)).snapshot));
+    if (Object.hasOwn(opts, "fail-on-high-hints") && !["true", "false"].includes(opts["fail-on-high-hints"])) {
+      fail("--fail-on-high-hints accepts true or false");
+    }
+    const report = reviewMcpToolContracts(parseMcpContractSnapshot((await readMcpContractSnapshot(opts.snapshot)).snapshot));
+    if (opts["fail-on-high-hints"] !== "true") return report;
+    const reportedHigh = report.issues.filter(issue => issue.severity === "high").length;
+    const reasons = [];
+    if (reportedHigh) reasons.push("HIGH_HINTS");
+    if (report.truncated) reasons.push("LIMITED_REVIEW_COVERAGE");
+    return { ...report, audit_gate: { passed: reasons.length === 0, reasons,
+      reported_high_hints: reportedHigh, review_truncated: report.truncated } };
   }
   if (command === "mcp-contract-diff") {
     if (!opts.baseline || !opts.snapshot) fail("mcp-contract-diff requires --baseline --snapshot");
@@ -950,7 +961,8 @@ async function runDirect() {
   const { command, opts } = parseOptions(process.argv.slice(2));
   const result = await executeCommand(command, opts);
   process.stdout.write((typeof result === "string" ? result : JSON.stringify(result, null, 2)) + "\n");
-  if (command === "mcp-contract-diff" && ((opts["fail-on-drift"] === "true" && !result.identical_within_scope) || result.audit_gate?.passed === false)) {
+  if ((command === "mcp-contracts" && result.audit_gate?.passed === false) ||
+      (command === "mcp-contract-diff" && ((opts["fail-on-drift"] === "true" && !result.identical_within_scope) || result.audit_gate?.passed === false))) {
     process.exitCode = 2;
   }
 }
