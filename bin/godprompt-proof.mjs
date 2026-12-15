@@ -70,7 +70,7 @@ async function readMcpContractSnapshot(filename, fingerprint = false) {
 }
 
 const isMcpSnapshotRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
-function parseMcpContractSnapshot(snapshot, requireExactName = false) {
+function parseMcpContractSnapshot(snapshot, inventoryLabel = null) {
   const invalidEnvelope = () => fail("Expected a successful native tools/list result or JSON-RPC response");
   if (!isMcpSnapshotRecord(snapshot)) invalidEnvelope();
   let result = snapshot;
@@ -84,6 +84,7 @@ function parseMcpContractSnapshot(snapshot, requireExactName = false) {
     fail("Supply one complete tools/list inventory; paginated snapshots are not supported");
   }
   if (result.tools.length < 1 || result.tools.length > 40) fail("MCP contract snapshot must contain 1 to 40 tools");
+  const seenNames = new Set();
   return result.tools.map((tool, i) => {
     const malformed = () => fail(`Malformed or unsupported native tool contract at position ${i + 1}`);
     if (!isMcpSnapshotRecord(tool) || Object.hasOwn(tool, "input_schema") || Object.hasOwn(tool, "output_schema")) malformed();
@@ -98,8 +99,13 @@ function parseMcpContractSnapshot(snapshot, requireExactName = false) {
       if (Object.keys(annotations).length) normalized.annotations = annotations;
     }
     const parsed = McpContractAuditSchema.safeParse({ tools: [normalized] });
-    if (!parsed.success || (requireExactName && tool.name !== parsed.data.tools[0].name)) malformed();
-    return parsed.data.tools[0];
+    if (!parsed.success || (inventoryLabel && tool.name !== parsed.data.tools[0].name)) malformed();
+    const contract = parsed.data.tools[0];
+    if (inventoryLabel) {
+      if (seenNames.has(contract.name)) fail(`Duplicate tool name in ${inventoryLabel} inventory at position ${i + 1}`);
+      seenNames.add(contract.name);
+    }
+    return contract;
   });
 }
 
@@ -167,10 +173,9 @@ function compareMcpContractAuditHints(before, after, changed, added) {
 
 function compareMcpContractSnapshots(baseline, current, auditDelta = false) {
   const index = (snapshot, label) => {
-    const tools = parseMcpContractSnapshot(snapshot, true);
+    const tools = parseMcpContractSnapshot(snapshot, label);
     const byName = new Map();
     for (const [i, tool] of tools.entries()) {
-      if (byName.has(tool.name)) fail(`Duplicate tool name in ${label} inventory at position ${i + 1}`);
       byName.set(tool.name, { tool, position: i + 1 });
     }
     return byName;
@@ -815,8 +820,10 @@ async function executeCommand(command, opts) {
     if (Object.hasOwn(opts, "fail-on-high-hints") && !["true", "false"].includes(opts["fail-on-high-hints"])) {
       fail("--fail-on-high-hints accepts true or false");
     }
-    const report = reviewMcpToolContracts(parseMcpContractSnapshot((await readMcpContractSnapshot(opts.snapshot)).snapshot));
-    if (opts["fail-on-high-hints"] !== "true") return report;
+    const strict = opts["fail-on-high-hints"] === "true";
+    const report = reviewMcpToolContracts(parseMcpContractSnapshot((await readMcpContractSnapshot(opts.snapshot)).snapshot,
+      strict ? "current" : null));
+    if (!strict) return report;
     const reportedHigh = report.issues.filter(issue => issue.severity === "high").length;
     const reasons = [];
     if (reportedHigh) reasons.push("HIGH_HINTS");
