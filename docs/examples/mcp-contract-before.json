@@ -1,0 +1,21 @@
+{
+  "tools": [
+    {
+      "name": "inspect_file",
+      "description": "Inspects a file within the caller's authorized scope without modifying it.",
+      "inputSchema": {
+        "type": "object",
+        "properties": { "path": { "type": "string", "maxLength": 120 } },
+        "required": ["path"],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": { "exists": { "type": "boolean" } },
+        "required": ["exists"],
+        "additionalProperties": false
+      },
+      "annotations": { "readOnlyHint": true, "destructiveHint": false }
+    }
+  ]
+}
