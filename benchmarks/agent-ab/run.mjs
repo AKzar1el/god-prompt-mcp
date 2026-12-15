@@ -300,7 +300,7 @@ export function scoreComparison(raw, suite, seed="godprompt-p5-v1",{requireTestR
   };
 }
 async function main(argv) {
-  if(argv.length<2) fail("Usage: node benchmarks/agent-ab/run.mjs plan|template|fingerprint suite.json [seed] | fingerprint-check suite.json baseline.json [seed] | check|score suite.json results.json [seed] [--require-test-runner] [--require-uniform-context]");
+  if(argv.length<2) fail("Usage: node benchmarks/agent-ab/run.mjs plan|template|fingerprint suite.json [seed] | fingerprint-check suite.json baseline.json [seed] | check|score suite.json results.json [seed] [--require-test-runner] [--require-uniform-context] [--input-fingerprints] [--expect-review-sha256 hash (score only)]");
   if(argv[0]==="fingerprint") {
     if(argv.length>3) fail("Fingerprint accepts suite.json and an optional seed");
     return captureFixtureFingerprint(argv[1],argv[2]??"godprompt-p5-v1");
@@ -311,20 +311,49 @@ async function main(argv) {
     if(!report.matches) process.exitCode=2;
     return report;
   }
-  const mode=argv[0],suite=await readJson(argv[1]);
-  if(mode==="plan") return planComparison(suite,argv[2]??"godprompt-p5-v1");
-  if(mode==="template") return createResultsTemplate(suite,argv[2]??"godprompt-p5-v1");
+  const mode=argv[0];
+  if(mode==="plan") return planComparison(await readJson(argv[1]),argv[2]??"godprompt-p5-v1");
+  if(mode==="template") return createResultsTemplate(await readJson(argv[1]),argv[2]??"godprompt-p5-v1");
   if((mode==="check"||mode==="score")&&argv[2]) {
     const args=argv.slice(3),seed=args[0]&&!args[0].startsWith("--")?args.shift():"godprompt-p5-v1";
-    const flags=new Set(args);
-    if(flags.size!==args.length||args.some(flag=>!["--require-test-runner","--require-uniform-context"].includes(flag)))
-      fail("Check and score accept an optional seed and unique supported policy flags");
+    if(!safeID(seed)) fail("Invalid deterministic plan seed");
+    const flags=new Set();
+    let expectedReviewHash;
+    for(let i=0;i<args.length;i++) {
+      const flag=args[i];
+      if(flags.has(flag)) fail("Duplicate benchmark flag");
+      flags.add(flag);
+      if(flag==="--expect-review-sha256"&&mode==="score") {
+        expectedReviewHash=args[++i];
+        if(!/^[0-9a-f]{64}$/.test(expectedReviewHash??"")) fail("Expected a lowercase SHA-256 review digest");
+      } else if(!["--require-test-runner","--require-uniform-context","--input-fingerprints"].includes(flag)) {
+        fail("Check and score accept an optional seed and unique supported flags");
+      }
+    }
     const policy={requireTestRunner:flags.has("--require-test-runner"),requireUniformContext:flags.has("--require-uniform-context")};
-    const results=await readJson(argv[2]);
-    if(mode==="score") return scoreComparison(results,suite,seed,policy);
-    const report=checkComparison(results,suite,seed,policy);
-    if(!report.ready_to_score) process.exitCode=1;
-    return report;
+    let suite,results,fingerprints;
+    if(flags.has("--input-fingerprints")||expectedReviewHash!==undefined) {
+      const suiteBytes=await readFingerprintFile(resolve(argv[1]));
+      const resultsBytes=await readFingerprintFile(resolve(argv[2]));
+      const suite_sha256=digest(suiteBytes),results_sha256=digest(resultsBytes);
+      // Bind the exact bytes that are parsed, the seed and both review policies.
+      const review_sha256=digest(JSON.stringify(["godprompt-ab-review-v1",suite_sha256,results_sha256,seed,
+        policy.requireTestRunner,policy.requireUniformContext]));
+      fingerprints={algorithm:"sha256",schema_version:1,suite_sha256,results_sha256,review_sha256};
+      suite=JSON.parse(suiteBytes.toString("utf8"));
+      results=JSON.parse(resultsBytes.toString("utf8"));
+      if(expectedReviewHash!==undefined&&expectedReviewHash!==review_sha256) {
+        process.exitCode=2;
+        return {status:"REVIEWED_INPUT_MISMATCH",input_fingerprints:fingerprints,
+          independently_verified:false,causal_productivity_gain_claimed:false};
+      }
+    } else {
+      suite=await readJson(argv[1]);
+      results=await readJson(argv[2]);
+    }
+    const report=mode==="score"?scoreComparison(results,suite,seed,policy):checkComparison(results,suite,seed,policy);
+    if(mode==="check"&&!report.ready_to_score) process.exitCode=1;
+    return fingerprints?{...report,input_fingerprints:fingerprints}:report;
   }
   fail("Unknown benchmark mode");
 }

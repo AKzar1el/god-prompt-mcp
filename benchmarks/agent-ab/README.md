@@ -35,6 +35,22 @@ The uniform-context gate uses the first pair with valid, matching context labels
 
 ## Interpret carefully
 
+### Pin reviewed measurement inputs
+
+When preserving a readiness report for later scoring, request exact local input fingerprints:
+
+```sh
+node benchmarks/agent-ab/run.mjs check benchmarks/agent-ab/suite.json results.json fixed-seed --require-test-runner --require-uniform-context --input-fingerprints
+```
+
+If the report is ready and the evidence has been independently reviewed, copy `input_fingerprints.review_sha256` from that report and supply it when scoring (replace `REVIEW_SHA256` with the actual 64-character lowercase digest):
+
+```sh
+node benchmarks/agent-ab/run.mjs score benchmarks/agent-ab/suite.json results.json fixed-seed --require-test-runner --require-uniform-context --expect-review-sha256 REVIEW_SHA256
+```
+
+The optional receipt hashes the exact suite and results bytes that were parsed, the seed and both policy flags. Flag order is irrelevant; editing either input (even whitespace), changing the seed, or changing either policy invalidates the pin. A valid but different pin returns `REVIEWED_INPUT_MISMATCH` and current fingerprints, exits 2, and emits no score. Malformed input or a failed scoring validation still exits 1. `--input-fingerprints` may also be used with `score` without a pin, and a pin automatically includes the fingerprints on success. Default reports are unchanged. Fingerprinting requires ordinary unlinked files of at most 256 KiB and performs no network or grading. The receipt binds inputs, not an authenticated reviewer, verified measurements, grader receipts, runtime environment or runner revision; retain the fixture fingerprint and exact revision separately.
+
 Plans and results generated before protocol metadata was included in the hash may no longer match the shipped suite. Generate a fresh plan and template before new runs; preserve historical records with their original protocol and hash. Do not relabel old measurements to make them pass validation. Minimal custom manifests without these optional fields retain their original plan hash.
 
 The fingerprint is separate from the existing plan hash and scoring protocol. It hashes the exact bytes of `suite.json`, `run.mjs`, `microtasks/broken.mjs` and `microtasks/checks.test.mjs` and returns their relative paths, byte counts and SHA-256 digests, plus the aggregate `fixture_hash`. It requires this fixed layout and ordinary, non-linked files of at most 256 KiB; it does not follow manifest-supplied paths, traverse other files or execute test commands. Even a line-ending or formatting change affects the fingerprint. This is a local, non-atomic observation, not an authenticated Git revision, full dependency/environment digest, proof of clean checkouts or independent grading evidence. Capture it only in quiescent, isolated copies and retain the other protocol evidence.
