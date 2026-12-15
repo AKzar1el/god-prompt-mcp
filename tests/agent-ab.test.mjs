@@ -386,6 +386,79 @@ test("A/B CLI emits a score-compatible template for the shipped suite",async()=>
   const raw=JSON.parse(await readFile(manifest,"utf8"));
   assert.deepEqual(JSON.parse(result.stdout),benchmark.createResultsTemplate(raw,"fixed-seed"));
 });
+test("A/B CLI pins reviewed input bytes, seed and policy before scoring",async()=>{
+  const {createHash}=await import("node:crypto");
+  const {spawnSync}=await import("node:child_process");
+  const {fileURLToPath}=await import("node:url");
+  const {mkdtemp,writeFile,unlink,rmdir}=await import("node:fs/promises");
+  const {tmpdir}=await import("node:os");
+  const {join}=await import("node:path");
+  const runner=fileURLToPath(new URL("../benchmarks/agent-ab/run.mjs",import.meta.url));
+  const dir=await mkdtemp(join(tmpdir(),"godprompt-ab-reviewed-"));
+  const suitePath=join(dir,"suite.json"),resultsPath=join(dir,"results.json");
+  const suiteBytes=JSON.stringify(suite),resultsBytes=JSON.stringify(scores());
+  const hash=value=>createHash("sha256").update(value).digest("hex");
+  const run=(mode,...flags)=>spawnSync(process.execPath,[runner,mode,suitePath,resultsPath,"fixed-seed",...flags],{
+    encoding:"utf8",timeout:10000,windowsHide:true,maxBuffer:512*1024,
+  });
+  const policies=["--require-test-runner","--require-uniform-context"];
+  try {
+    await writeFile(suitePath,suiteBytes,{flag:"wx"});
+    await writeFile(resultsPath,resultsBytes,{flag:"wx"});
+    const plain=run("check",...policies);
+    assert.equal(plain.status,0,plain.stderr);
+    assert.equal(JSON.parse(plain.stdout).input_fingerprints,undefined);
+    const checked=run("check",...policies,"--input-fingerprints");
+    assert.equal(checked.status,0,checked.stderr);
+    const {input_fingerprints:receipt,...report}=JSON.parse(checked.stdout);
+    assert.deepEqual(report,JSON.parse(plain.stdout));
+    assert.deepEqual(receipt,{algorithm:"sha256",schema_version:1,suite_sha256:hash(suiteBytes),results_sha256:hash(resultsBytes),
+      review_sha256:hash(JSON.stringify(["godprompt-ab-review-v1",hash(suiteBytes),hash(resultsBytes),"fixed-seed",true,true]))});
+    const pin=["--expect-review-sha256",receipt.review_sha256];
+    const scored=run("score",...pin,...policies.reverse());
+    assert.equal(scored.status,0,scored.stderr);
+    assert.deepEqual(JSON.parse(scored.stdout).input_fingerprints,receipt);
+    assert.equal(JSON.parse(scored.stdout).matched_tasks,12);
+    const mismatch=(...flags)=>{
+      const result=run("score",...pin,...flags);
+      assert.equal(result.status,2,result.stderr);
+      const output=JSON.parse(result.stdout);
+      assert.equal(output.status,"REVIEWED_INPUT_MISMATCH");
+      assert.notEqual(output.input_fingerprints.review_sha256,receipt.review_sha256);
+      assert.equal(output.case_results,undefined);
+      assert.equal(output.independently_verified,false);
+      return output;
+    };
+    mismatch("--require-test-runner");
+    await writeFile(resultsPath,resultsBytes+"\n");
+    assert.notEqual(mismatch(...policies).input_fingerprints.results_sha256,receipt.results_sha256);
+    await writeFile(resultsPath,resultsBytes);
+    await writeFile(suitePath,suiteBytes+"\n");
+    assert.notEqual(mismatch(...policies).input_fingerprints.suite_sha256,receipt.suite_sha256);
+    await writeFile(suitePath,suiteBytes);
+    const changed=scores();changed.trials[0].candidate.tokens=999;
+    await writeFile(resultsPath,JSON.stringify(changed));
+    mismatch(...policies);
+    const incomplete=benchmark.createResultsTemplate(suite,"fixed-seed");
+    await writeFile(resultsPath,JSON.stringify(incomplete));
+    const pending=run("check","--input-fingerprints",...policies);
+    assert.equal(pending.status,1,pending.stderr);
+    assert.equal(JSON.parse(pending.stdout).ready_to_score,false);
+    const pendingPin=JSON.parse(pending.stdout).input_fingerprints.review_sha256;
+    const invalid=run("score","--expect-review-sha256",pendingPin,...policies);
+    assert.equal(invalid.status,1,invalid.stderr);
+    assert.equal(invalid.stdout,"");
+    for(const [mode,flags] of [["check",pin],["score",["--expect-review-sha256"]],["score",["--expect-review-sha256","bad"]],
+      ["score",[...pin,...pin]],["check",["--input-fingerprints","--input-fingerprints"]]]) {
+      const result=run(mode,...flags);
+      assert.equal(result.status,1,result.stderr);
+      assert.equal(result.stdout,"");
+    }
+  } finally {
+    for(const path of [suitePath,resultsPath]) await unlink(path).catch(e=>{if(e.code!=="ENOENT")throw e;});
+    await rmdir(dir);
+  }
+});
 test("A/B runner rejects small or unpinned suites",()=>{
   assert.throws(()=>planComparison({suite_id:"small",tasks:suite.tasks.slice(0,9)}),/10-100/);
   assert.throws(()=>planComparison({suite_id:"bad",tasks:[...suite.tasks,{task_id:"../etc/passwd",revision:"rev",test_command:"test"}]}),/Every task/);
