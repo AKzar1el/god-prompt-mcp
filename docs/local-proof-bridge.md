@@ -229,6 +229,18 @@ node bin/godprompt-proof.mjs mcp-contracts --snapshot tools-list.json --fail-on-
 
 The gate preserves the indexed JSON report and adds `audit_gate` with `passed`, reason codes, the reported high-severity hint count and the review truncation flag. Exit 0 means no high hints were reported and the bounded review was not truncated; exit 2 means high hints or limited coverage require review; exit 1 means invalid input or execution error. The default audit (or `--fail-on-high-hints false`) remains advisory and unchanged. A passing gate is not proof of safe behavior, complete JSON Schema validation or release approval.
 
+### Try the complete workflow offline
+
+Start with the checked-in synthetic [baseline](examples/mcp-contract-before.json) and [candidate](examples/mcp-contract-after.json). These are illustrative tool contracts, not captured server catalogs or executable tools. From the repository root after the normal build, run each command separately:
+
+~~~powershell
+node bin/godprompt-proof.mjs mcp-contracts --snapshot docs/examples/mcp-contract-before.json --fail-on-high-hints true
+node bin/godprompt-proof.mjs mcp-contracts --snapshot docs/examples/mcp-contract-after.json --fail-on-high-hints true
+node bin/godprompt-proof.mjs mcp-contract-diff --baseline docs/examples/mcp-contract-before.json --snapshot docs/examples/mcp-contract-after.json --fail-on-new-high-hints true --snapshot-fingerprints true
+~~~
+
+The first command exits 0; the second and third deliberately exit 2 with JSON review evidence, not execution errors. The candidate adds a hypothetical deletion tool with contradictory behavior annotations at position 1 and moves the inspection tool from baseline position 1 to candidate position 2 while changing its input schema. Expect `HIGH_HINTS` in the candidate audit and `NEW_HIGH_HINTS` in the comparison, with `READONLY_BEHAVIOR_CONTRADICTION` and `DESTRUCTIVE_BEHAVIOR_CONTRADICTION` identifying the added tool. The comparison also returns the exact input-byte SHA-256 digests; compare them with local file hashes if preserving the report. The synthetic review requires no MCP connection, credentials, or model calls, and the expected decisions are exercised by the repository test suite. Replace the example paths with your own complete authorized exports when ready; review the original contracts locally before changing any tool or release decision.
+
 ### Compare two saved catalogs
 
 Capture the complete inventories from the two authorized environments or versions, keeping the original order in each file. From a built source checkout:

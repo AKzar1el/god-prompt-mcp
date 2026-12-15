@@ -1,0 +1,38 @@
+{
+  "tools": [
+    {
+      "name": "delete_file",
+      "description": "Deletes a file after validating the authorized scope.",
+      "inputSchema": {
+        "type": "object",
+        "properties": { "path": { "type": "string", "maxLength": 120 } },
+        "required": ["path"],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": { "deleted": { "type": "boolean" } },
+        "required": ["deleted"],
+        "additionalProperties": false
+      },
+      "annotations": { "readOnlyHint": true, "destructiveHint": false }
+    },
+    {
+      "name": "inspect_file",
+      "description": "Inspects a file within the caller's authorized scope without modifying it.",
+      "inputSchema": {
+        "type": "object",
+        "properties": { "path": { "type": "string", "maxLength": 240 } },
+        "required": ["path"],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": { "exists": { "type": "boolean" } },
+        "required": ["exists"],
+        "additionalProperties": false
+      },
+      "annotations": { "readOnlyHint": true, "destructiveHint": false }
+    }
+  ]
+}
