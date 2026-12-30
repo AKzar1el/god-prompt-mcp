@@ -8,8 +8,6 @@ GodPrompt MCP gives coding agents callable tools for planning work, reviewing re
 
 Local stdio requires Node.js 22+ and no account or API key. The server reviews evidence you supply; it does not inspect a repository, execute tests, authenticate receipts or grant permission to act. Optional local proof tools are separate from the server.
 
-[![MCPVault: verified](https://mcpvault.io/badge/god-prompt-mcp.svg)](https://mcpvault.io/servers/god-prompt-mcp/health?utm_source=external_badge&utm_medium=referral&utm_campaign=mcp_health_report)
-
 **Before sharing agent artifacts:** Redact passwords, API keys, access tokens, recovery codes, personal data and unrelated private repository content. Share only the minimum sanitized excerpts needed for an issue or support request. Do not send .env files, private repositories or unredacted logs.
 
 ## Tools
