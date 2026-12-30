@@ -1,8 +1,12 @@
 # GodPrompt MCP Server
 
-A [Model Context Protocol](https://modelcontextprotocol.io/) (MCP) server for [GodPrompt](https://github.com/AKzar1el/god-prompt) — AI software-development workflow guidance with task routing, TDD, debugging protocols, verification gates, and progressive disclosure.
+GodPrompt MCP gives coding agents callable tools for planning work, reviewing reported test evidence, auditing MCP tool contracts and comparing evaluation runs. It is the companion server for the portable [GodPrompt Agent Skill](https://github.com/AKzar1el/god-prompt).
 
-[![MCPVault: verified](https://mcpvault.io/badge/god-prompt-mcp.svg)](https://mcpvault.io/servers/god-prompt-mcp/health?utm_source=external_badge&utm_medium=referral&utm_campaign=mcp_health_report)
+[![npm version](https://img.shields.io/npm/v/god-prompt-mcp.svg)](https://www.npmjs.com/package/god-prompt-mcp) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+**Start here:** [Local npm setup](#npm--npx-recommended) · [Hosted remote setup](#hosted-remote-no-nodejs-required) · [Tool reference](#tools) · [Example queries](#example-queries) · [Evaluation](#evaluation).
+
+Local stdio requires Node.js 22+ and no account or API key. The server reviews evidence you supply; it does not inspect a repository, execute tests, authenticate receipts or grant permission to act. Optional local proof tools are separate from the server.
 
 **Before sharing agent artifacts:** Redact passwords, API keys, access tokens, recovery codes, personal data and unrelated private repository content. Share only the minimum sanitized excerpts needed for an issue or support request. Do not send .env files, private repositories or unredacted logs.
 
