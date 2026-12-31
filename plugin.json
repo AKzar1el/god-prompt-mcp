@@ -1,12 +1,12 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "god-prompt-mcp",
-  "version": "1.5.1",
+  "version": "1.6.0",
   "description": "GodPrompt engineering workflows for task routing, TDD, debugging, verification, and progressive disclosure through MCP.",
   "author": {
     "name": "Tomi Šeregi"
   },
-  "homepage": "https://tomiseregi.si/projects/god-prompt",
+  "homepage": "https://github.com/AKzar1el/god-prompt-mcp",
   "repository": "https://github.com/AKzar1el/god-prompt-mcp",
   "license": "MIT",
   "keywords": [

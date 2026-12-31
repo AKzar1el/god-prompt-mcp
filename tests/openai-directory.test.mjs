@@ -72,7 +72,7 @@ test("keeps current OpenAI public listing metadata submission-ready", () => {
 
 test("preserves published OpenAI website, support, privacy, and terms links", () => {
   const expectedLinks = {
-    websiteURL: "https://tomiseregi.si/projects/god-prompt",
+    websiteURL: "https://github.com/AKzar1el/god-prompt-mcp",
     supportURL: "https://tomiseregi.si/contact",
     privacyPolicyURL: "https://tomiseregi.si/privacy",
     termsOfServiceURL: "https://github.com/AKzar1el/god-prompt-mcp/blob/main/LICENSE",

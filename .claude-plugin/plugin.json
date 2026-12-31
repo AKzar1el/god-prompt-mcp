@@ -1,11 +1,11 @@
 {
   "name": "god-prompt-mcp",
   "description": "GodPrompt engineering workflows for task routing, TDD, debugging, verification, and progressive disclosure through MCP.",
-  "version": "1.5.1",
+  "version": "1.6.0",
   "author": {
     "name": "Tomi Šeregi"
   },
-  "homepage": "https://tomiseregi.si/projects/god-prompt",
+  "homepage": "https://github.com/AKzar1el/god-prompt-mcp",
   "repository": "https://github.com/AKzar1el/god-prompt-mcp",
   "license": "MIT"
 }
