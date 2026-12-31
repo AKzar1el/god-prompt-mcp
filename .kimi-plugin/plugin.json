@@ -1,8 +1,8 @@
 {
   "name": "god-prompt-mcp",
-  "version": "1.5.1",
+  "version": "1.6.0",
   "description": "GodPrompt engineering workflows for task routing, TDD, debugging, verification, and progressive disclosure through MCP.",
-  "homepage": "https://tomiseregi.si/projects/god-prompt",
+  "homepage": "https://github.com/AKzar1el/god-prompt-mcp",
   "license": "MIT",
   "skills": "./skills/",
   "mcpServers": {
@@ -10,7 +10,7 @@
       "command": "npx",
       "args": [
         "-y",
-        "god-prompt-mcp@1.5.1"
+        "god-prompt-mcp@1.6.0"
       ]
     }
   },
@@ -18,6 +18,6 @@
     "displayName": "GodPrompt MCP",
     "shortDescription": "Production engineering workflow plus seven progressive-disclosure MCP tools",
     "developerName": "Tomi Seregi",
-    "websiteURL": "https://tomiseregi.si/projects/god-prompt"
+    "websiteURL": "https://github.com/AKzar1el/god-prompt-mcp"
   }
 }

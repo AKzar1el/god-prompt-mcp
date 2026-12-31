@@ -43,6 +43,8 @@ Local stdio requires Node.js 22+ and no account or API key. The server reviews e
 
 **Version 1.3.0:** All **22 public read-only tools** are available from the published hosted MCP and npm stdio package. Five P4 diagnostics were added, with strict bounded output schemas and paired evaluation statistics. The optional local Codexify checkpoint is the 23rd tool **only when explicitly enabled** on local stdio. The remote MCP does not execute code, fetch repositories or approve changes. See [P4 evidence and release status](docs/roadmaps/godprompt-p4-agent-quality-20261120.md). The combined OpenAI Skill+MCP source package is ready for review, but the existing directory listing is still Skill-only; GHCR 1.3.0 publication is a separately manual step.
 
+**Version 1.6.0:** Adds offline MCP catalog auditing and indexed contract comparison, explicit drift and high-hint review gates, snapshot fingerprints, and bounded repo-map/evidence handoffs. The 22-tool default local stdio catalog and optional checkpoint remain intact. These are local structural checks, not independent review, a compatibility proof, or a productivity claim. The hosted Worker deployment is separate. Older saved PR snapshots lacking the original `changed_files` count remain readable but cannot attest complete changed paths; recollect the original count. Do not infer it from the exported file array.
+
 **Version 1.5.1:** Fixes routing for explicit scheduled and recurring automation deliverables without changing ordinary build, planning, documentation, review, or maintenance intent. The stable MCP tool inventory remains **22 public tools** (plus the opt-in local checkpoint tool). The v1.5.0 release improved explicit negative-intent and release-inspection routing, Cline installation guidance, and local evidence review: `godprompt-proof review --bundle proof-bundle.json` or `godprompt-proof review --contract contract.json --export codexify-export.json` performs a structural review offline. Evidence is unverified and never authorizes completion. The separate V18/V19 research results are NO-GO for productivity claims; experimental guidance is not shipped by default. See [research archive](https://github.com/AKzar1el/god-prompt-mcp/blob/main/docs/qa/research-archive-20261124.md).
 
 ### Optional local proof bridge (from v1.1.1)
@@ -314,7 +316,7 @@ npx -y skills@latest add AKzar1el/god-prompt-mcp --skill god-prompt --agent droi
 Droid discovers compatible project skills under `.agents/skills/`. To add the callable GodPrompt tools as a local stdio MCP server, use Droid's native MCP command with the published version pinned:
 
 ```bash
-droid mcp add god-prompt "npx -y god-prompt-mcp@1.5.1"
+droid mcp add god-prompt "npx -y god-prompt-mcp@1.6.0"
 ```
 
 Open `/mcp` in Droid to verify the server and available tools. The Agent Skill supplies the reusable workflow while MCP exposes GodPrompt's read-only task and protocol tools. Node.js 22+ is required for the MCP server.
@@ -327,7 +329,7 @@ Warp can use GodPrompt as both an Agent Skill and a local MCP server. Install th
 npx -y skills@latest add AKzar1el/god-prompt-mcp --skill god-prompt --agent warp --copy -y
 ```
 
-Warp discovers project skills from `.agents/skills/` and `.warp/skills/`. For MCP tools, add a CLI-based MCP server in Warp with command `npx` and arguments `-y`, `god-prompt-mcp`; Warp's Oz CLI can also receive MCP configuration through `oz agent run --mcp`. The skill supplies the reusable workflow while MCP exposes GodPrompt's 22 public tools in v1.5.1. Node.js 22+ is required for the MCP server.
+Warp discovers project skills from `.agents/skills/` and `.warp/skills/`. For MCP tools, add a CLI-based MCP server in Warp with command `npx` and arguments `-y`, `god-prompt-mcp`; Warp's Oz CLI can also receive MCP configuration through `oz agent run --mcp`. The skill supplies the reusable workflow while MCP exposes GodPrompt's 22 public tools in v1.6.0. Node.js 22+ is required for the MCP server.
 
 ### Goose
 
@@ -340,10 +342,10 @@ npx -y skills@latest add AKzar1el/god-prompt-mcp --skill god-prompt --agent goos
 Goose discovers the copied skill under `.goose/skills/god-prompt/`. To expose GodPrompt's callable tools for a session, start Goose with the published MCP package as an external stdio extension:
 
 ```bash
-goose session --with-extension "npx -y god-prompt-mcp@1.5.1"
+goose session --with-extension "npx -y god-prompt-mcp@1.6.0"
 ```
 
-Goose currently treats Agent Skills and MCP extensions as separate native surfaces, so this path does not depend on Agent Plugins support. The skill supplies the reusable workflow while MCP exposes GodPrompt's 22 public tools in v1.5.1. Node.js 22+ is required for the MCP server.
+Goose currently treats Agent Skills and MCP extensions as separate native surfaces, so this path does not depend on Agent Plugins support. The skill supplies the reusable workflow while MCP exposes GodPrompt's 22 public tools in v1.6.0. Node.js 22+ is required for the MCP server.
 
 ### Zed
 
@@ -405,13 +407,13 @@ The Trae target installs the skill under `.trae/skills/god-prompt/`, where TraeC
   "mcpServers": {
     "god-prompt": {
       "command": "npx",
-      "args": ["-y", "god-prompt-mcp@1.5.1"]
+      "args": ["-y", "god-prompt-mcp@1.6.0"]
     }
   }
 }
 ```
 
-TraeCode also supports the portable `.agents/skills/` convention when **Enable .agents Skills Directory** is turned on in its import settings. Treat project MCP configuration as executable workspace configuration and enable it only in repositories you trust. The Agent Skill supplies the reusable workflow while MCP exposes GodPrompt's 22 public tools in v1.5.1. Node.js 22+ is required for the MCP server.
+TraeCode also supports the portable `.agents/skills/` convention when **Enable .agents Skills Directory** is turned on in its import settings. Treat project MCP configuration as executable workspace configuration and enable it only in repositories you trust. The Agent Skill supplies the reusable workflow while MCP exposes GodPrompt's 22 public tools in v1.6.0. Node.js 22+ is required for the MCP server.
 
 ### OpenClaw
 
@@ -424,11 +426,11 @@ npx -y skills@latest add AKzar1el/god-prompt-mcp --skill god-prompt --agent open
 The copied skill lands under `.agents/skills/god-prompt/`, one of OpenClaw's documented project skill roots. To expose GodPrompt's callable tools to OpenClaw-managed agent runtimes as well, register the published stdio server:
 
 ```bash
-openclaw mcp add god-prompt --command npx --arg -y --arg god-prompt-mcp@1.5.1
+openclaw mcp add god-prompt --command npx --arg -y --arg god-prompt-mcp@1.6.0
 openclaw mcp probe god-prompt
 ```
 
-`mcp probe` opens a live MCP connection and reports the discovered capabilities, making it a direct verification step after registration. The Agent Skill supplies the reusable workflow while MCP exposes GodPrompt's 22 public tools in v1.5.1. Node.js 22+ is required for the MCP server.
+`mcp probe` opens a live MCP connection and reports the discovered capabilities, making it a direct verification step after registration. The Agent Skill supplies the reusable workflow while MCP exposes GodPrompt's 22 public tools in v1.6.0. Node.js 22+ is required for the MCP server.
 
 ### Qoder
 
@@ -445,13 +447,13 @@ The Qoder target installs the skill under `.qoder/skills/god-prompt/`, where Qod
   "mcpServers": {
     "god-prompt": {
       "command": "npx",
-      "args": ["-y", "god-prompt-mcp@1.5.1"]
+      "args": ["-y", "god-prompt-mcp@1.6.0"]
     }
   }
 }
 ```
 
-Qoder requires approval before using project-level MCP servers by default. After adding or changing the server, start a new session or run `/mcp reload`, then use `/mcp` to verify the connection. The Agent Skill supplies the reusable workflow while MCP exposes GodPrompt's 22 public tools in v1.5.1. Node.js 22+ is required for the MCP server.
+Qoder requires approval before using project-level MCP servers by default. After adding or changing the server, start a new session or run `/mcp reload`, then use `/mcp` to verify the connection. The Agent Skill supplies the reusable workflow while MCP exposes GodPrompt's 22 public tools in v1.6.0. Node.js 22+ is required for the MCP server.
 
 ### Qwen Code
 
@@ -474,7 +476,7 @@ This installs GodPrompt under `.qwen/skills/god-prompt/`, where Qwen Code can di
 }
 ```
 
-Restart Qwen Code after changing MCP configuration, then open `/mcp` to verify the server. The Agent Skill provides the reusable workflow while MCP exposes GodPrompt's 22 public tools in v1.5.1. Node.js 22+ is required for the MCP server.
+Restart Qwen Code after changing MCP configuration, then open `/mcp` to verify the server. The Agent Skill provides the reusable workflow while MCP exposes GodPrompt's 22 public tools in v1.6.0. Node.js 22+ is required for the MCP server.
 
 ### Kimi Code
 
@@ -485,7 +487,7 @@ Kimi Code CLI can install GodPrompt as one native custom plugin containing the e
 /reload
 ```
 
-The Kimi manifest points at `skills/`, so the `god-prompt` skill remains available through Kimi's normal relevance-based skill loading instead of being forced into every session. The same manifest exposes `god-prompt-mcp@1.5.1` as a local stdio MCP server, including the 22 public tools available in v1.5.1. The explicit `tree/main` URL matters because Kimi's bare GitHub-repository install form prefers the latest GitHub release; using `main` makes the current plugin manifest available without forcing a documentation-only npm/MCP Registry release. Node.js 22+ is required for the MCP server.
+The Kimi manifest points at `skills/`, so the `god-prompt` skill remains available through Kimi's normal relevance-based skill loading instead of being forced into every session. The same manifest exposes `god-prompt-mcp@1.6.0` as a local stdio MCP server, including the 22 public tools available in v1.5.1. The explicit `tree/main` URL matters because Kimi's bare GitHub-repository install form prefers the latest GitHub release; using `main` makes the current plugin manifest available without forcing a documentation-only npm/MCP Registry release. Node.js 22+ is required for the MCP server.
 
 ### JetBrains AI Assistant
 
@@ -523,7 +525,7 @@ If you only want the portable skill, place the complete skill directory at `.age
 devin mcp add god-prompt -- npx -y god-prompt-mcp
 ```
 
-Run `devin mcp list` to verify the direct server registration. The Agent Skill provides the reusable workflow while MCP exposes GodPrompt's 22 public tools in v1.5.1. Node.js 22+ is required for the MCP server.
+Run `devin mcp list` to verify the direct server registration. The Agent Skill provides the reusable workflow while MCP exposes GodPrompt's 22 public tools in v1.6.0. Node.js 22+ is required for the MCP server.
 
 ### Cursor
 
@@ -639,7 +641,7 @@ The generator reads the current source layout: `GodPrompt.md`, `SKILL.md`, and t
 
 ## Project & related MCP servers
 
-Project page: [GodPrompt — AI software-development system prompt](https://tomiseregi.si/projects/god-prompt) · [GodPrompt source](https://github.com/AKzar1el/god-prompt)
+[GodPrompt MCP source](https://github.com/AKzar1el/god-prompt-mcp) · [GodPrompt Skill source](https://github.com/AKzar1el/god-prompt)
 
 Related MCP servers: [Google Search Console](https://github.com/AKzar1el/mcp-gsc) · [GEO Tracker](https://github.com/AKzar1el/mcp-geo) · [Web Validator](https://github.com/AKzar1el/mcp-web-validator) · [Google News & Trends](https://github.com/AKzar1el/mcp-trendpulse)
 

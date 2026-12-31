@@ -13,6 +13,6 @@ The commands never inspect your workspace, run a terminal command, invoke an age
 
 In this directory run `npm ci`, `npm test` and `npm run package`. The build derives its guidance from the repository's checked-in references, records source hashes and version, and packages only the native adapter, data, documentation and license. Set `VSCODE_EXECUTABLE` to an installed VS Code executable and run `npm run test:host` for a disposable extension development host. The test disables optional update and AI activity only in its own profile, requires a real host receipt, and leaves normal VS Code settings unchanged.
 
-[GodPrompt project](https://tomiseregi.si/projects/god-prompt) | [Issues](https://github.com/AKzar1el/god-prompt-mcp/issues)
+[GodPrompt project](https://github.com/AKzar1el/god-prompt-mcp) | [Issues](https://github.com/AKzar1el/god-prompt-mcp/issues)
 
 MIT licensed.

@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "god-prompt-mcp",
   "display_name": "GodPrompt MCP",
-  "version": "1.5.1",
+  "version": "1.6.0",
   "description": "GodPrompt workflows for TDD, debugging, verification, task routing, and progressive disclosure.",
   "author": {
     "name": "Tomi Šeregi",
@@ -12,7 +12,7 @@
     "type": "git",
     "url": "https://github.com/AKzar1el/god-prompt-mcp"
   },
-  "homepage": "https://tomiseregi.si/projects/god-prompt",
+  "homepage": "https://github.com/AKzar1el/god-prompt-mcp",
   "documentation": "https://github.com/AKzar1el/god-prompt-mcp#readme",
   "support": "https://github.com/AKzar1el/god-prompt-mcp/issues",
   "privacy_policies": [
