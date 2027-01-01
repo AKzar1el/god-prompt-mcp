@@ -1,0 +1,10 @@
+{
+  "name": "godprompt-engineering",
+  "version": "1.0.0",
+  "description": "Read-only software engineering evidence review, requirement analysis, test planning and release checks.",
+  "author": { "name": "Tomi Šeregi", "url": "https://tomiseregi.si" },
+  "homepage": "https://tomiseregi.si/projects/god-prompt",
+  "repository": "https://github.com/AKzar1el/god-prompt-mcp",
+  "license": "MIT",
+  "keywords": ["software-engineering", "code-review", "test-planning", "verification", "mcp"]
+}
