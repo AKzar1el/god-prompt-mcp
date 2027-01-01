@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "godprompt-engineering": {
+      "type": "http",
+      "url": "https://godprompt-engineering-claude.tomi-seregi99.workers.dev/mcp"
+    }
+  }
+}
